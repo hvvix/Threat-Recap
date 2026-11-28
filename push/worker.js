@@ -11,7 +11,7 @@ const TOPICS = ['zeroday', 'kev', 'stack', 'breach', 'exploit', 'country', 'majo
 // Only real browser push services, so the store can't be used to make the update job call arbitrary URLs.
 const PUSH_HOSTS = /^(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)$/i;
 
-const allowed = env => (env.ALLOWED_ORIGINS || 'https://hvvix.github.io').split(',').map(s => s.trim());
+const allowed = env => (env.ALLOWED_ORIGINS || 'https://threatrecap.com,https://hvvix.github.io').split(',').map(s => s.trim());
 const cors = (env, origin) => ({
   'access-control-allow-origin': allowed(env).includes(origin) ? origin : allowed(env)[0],
   'access-control-allow-methods': 'POST, OPTIONS',

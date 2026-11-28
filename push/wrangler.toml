@@ -8,8 +8,8 @@ main = "worker.js"
 compatibility_date = "2026-10-01"
 
 [vars]
-# Sites allowed to subscribe (comma-separated). Add your own domain here if you get one.
-ALLOWED_ORIGINS = "https://hvvix.github.io,http://localhost:3000"
+# Sites allowed to subscribe (comma-separated).
+ALLOWED_ORIGINS = "https://threatrecap.com,https://www.threatrecap.com,https://hvvix.github.io,http://localhost:3000"
 
 [[kv_namespaces]]
 binding = "SUBS"

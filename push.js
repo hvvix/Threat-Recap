@@ -15,7 +15,7 @@
 //   PUSH_API            https://threat-recap-push.<you>.workers.dev
 //   PUSH_ADMIN_TOKEN    the Worker's ADMIN_TOKEN
 //   VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY   from `npx web-push generate-vapid-keys`
-//   SITE_URL            optional, for links (defaults to the GitHub Pages address)
+//   SITE_URL            optional, for links (defaults to https://threatrecap.com/)
 //   node push.js --test sends a test message to every subscriber
 
 import fs from 'node:fs/promises';
@@ -31,7 +31,7 @@ const { PUSH_API, PUSH_ADMIN_TOKEN, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY } = proc
 // The owner's devices (OWNER_PUSH_ID, comma-separated ID prefixes) also get a site health line in the morning recap.
 const OWNERS = (process.env.OWNER_PUSH_ID || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
 const isOwner = s => OWNERS.some(o => s.id.startsWith(o));
-const SITE = (process.env.SITE_URL || 'https://hvvix.github.io/Threat-Recap/').replace(/\/?$/, '/');
+const SITE = (process.env.SITE_URL || 'https://threatrecap.com/').replace(/\/?$/, '/');
 const log = (...a) => console.log('[push]', ...a);
 const readJSON = async (f, d) => { try { return JSON.parse(await fs.readFile(f, 'utf8')); } catch { return d; } };
 const auth = { authorization: `Bearer ${PUSH_ADMIN_TOKEN}` };

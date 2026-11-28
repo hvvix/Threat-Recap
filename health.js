@@ -31,7 +31,7 @@ const REPEAT = 6 * HOUR;                 // reminder while updates keep failing
 const log = (...a) => console.log('[health]', ...a);
 const readJSON = async (f, d) => { try { return JSON.parse(await fs.readFile(f, 'utf8')); } catch { return d; } };
 const ago = ms => ms < HOUR ? `${Math.max(1, Math.round(ms / 6e4))} min` : ms < 2 * DAY ? `${Math.round(ms / HOUR)} h` : `${Math.round(ms / DAY)} days`;
-const SITE = (process.env.SITE_URL || 'https://hvvix.github.io/Threat-Recap/').replace(/\/?$/, '/');
+const SITE = (process.env.SITE_URL || 'https://threatrecap.com/').replace(/\/?$/, '/');
 const { GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID } = process.env;
 const RUN_URL = GITHUB_RUN_ID ? `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}` : SITE;
 

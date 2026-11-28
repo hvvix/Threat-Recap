@@ -5,7 +5,7 @@
 <p align="center"><b>Your daily cybersecurity recap: news, CVEs, breaches, APTs and zero-days on one page.</b><br>
 Free, no ads, no account.</p>
 
-<p align="center"><a href="https://hvvix.github.io/Threat-Recap/"><b>Open Threat Recap →</b></a></p>
+<p align="center"><a href="https://threatrecap.com/"><b>Open Threat Recap →</b></a></p>
 
 ---
 
@@ -26,7 +26,7 @@ Threat Recap reads about 100 security news sites, research blogs and official ad
 ## Take it with you
 
 - **RSS feeds** for every section, vendor and threat actor, to use in a feed reader, Slack or Teams.
-- **Free JSON data** with no sign-up. See the [API page](https://hvvix.github.io/Threat-Recap/api.html).
+- **Free JSON data** with no sign-up. See the [API page](https://threatrecap.com/api.html).
 - **The recap by email** (optional): a weekly digest and a monthly recap. Sign up at the bottom of the site.
 - Installs as an app on phones and desktops, and works offline.
 
