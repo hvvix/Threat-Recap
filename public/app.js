@@ -537,36 +537,66 @@ function applyTheme(mode) {
 function renderBrief() {
   const el = $('#brief');
   if (state.tab !== 'latest' || state.q) { el.hidden = true; briefCache = ''; return; }
-  // One daily brief: the last 24 hours up to now, headed with the visitor's own local date,
-  // so it reads the same at any hour in any time zone.
+  // The last 24 hours, headed with the visitor's own local date. Answers three questions:
+  // what happened (tiles + top stories), what to do (patch now), does it affect me (your stack).
   const now = Date.now(), since = now - DAY;
   const S = D.news.stories;
   const day = S.filter(s => !s.b && !s.so && s.d > since);
-  // New since the last visit (first-seen too, so a brand-new source's backlog doesn't count).
   const fresh = S.filter(s => !s.b && !s.so && s.d > sinceVisit && s.f > sinceVisit);
-  const top = day.slice().sort((a, b) => b.r.length - a.r.length)[0];
+  const iso2 = new Date(now - 2 * DAY).toISOString().slice(0, 10);
   const kevNew = (D.cves.kev || []).filter(k => Date.parse(k.d + 'T23:59:59Z') > since);
-  const breaches = day.filter(s => s.tg.includes('breach')).sort((a, b) => b.r.length - a.r.length);
-  const zd = day.filter(s => s.tg.includes('zeroday')).sort((a, b) => b.r.length - a.r.length);
-  const rwSince = D.rw ? D.rw.recent.filter(v => v.d > since).length : null;
+  const zd = day.filter(s => s.tg.includes('zeroday'));
+  const breaches = day.filter(s => s.tg.includes('breach'));
+  const claims = D.rw ? D.rw.recent.filter(v => v.d > since) : null;
   const mine = day.filter(isMine);
-  const kevText = kevNew.slice(0, 3).map(k => `<button class="linkish" data-cve="${k.id}">${esc(k.v)} ${esc(k.p)}</button>`).join(', ');
+  const stackSet = settings.stack.vendors.length || settings.stack.keywords.length;
+  const sevOf = c => D.cves.info?.[c]?.s ?? 0;
+  const maxSev = s => Math.max(0, ...s.cv.map(sevOf));
+  const hasPoc = s => s.cv.some(c => D.cves.poc?.[c]);
+
+  // Top stories: coverage first, then exploitation, severity and your stack.
+  const score = s => s.r.length * 3 + (s.tg.includes('zeroday') ? 6 : 0) + (kevOf(s).length ? 5 : 0) + (maxSev(s) >= 9 ? 3 : 0) + (hasPoc(s) ? 2 : 0) + (isMine(s) ? 4 : 0) + (s.tg.includes('breach') && (s.rc || 0) >= 1e6 ? 3 : 0);
+  const why = s => [
+    s.r.length ? `${s.r.length + 1} outlets` : '',
+    s.tg.includes('zeroday') ? '<span class="sev CRITICAL">Zero-day</span>' : '',
+    kevOf(s).length ? '<span class="kev">KEV</span>' : '',
+    maxSev(s) >= 9 ? `<span class="sev CRITICAL">CVSS ${maxSev(s)}</span>` : '',
+    isMine(s) ? '<span class="badge-mine">Your stack</span>' : '',
+  ].filter(Boolean).join(' ');
+  const top = day.slice().sort((a, b) => score(b) - score(a) || b.d - a.d).slice(0, 3);
+
+  // Patch now: CVEs that just became urgent: new in CISA KEV, or critical with public exploit code in today's news.
+  const patch = new Map();
+  for (const k of (D.cves.kev || []).filter(k => k.d >= iso2)) patch.set(k.id, { id: k.id, what: `${k.v} ${k.p}`, why: '<span class="kev">KEV</span> exploited in the wild' });
+  for (const st of day) for (const c of st.cv) if (!patch.has(c) && sevOf(c) >= 9 && (D.cves.poc?.[c] || (D.cves.epss?.[c]?.[0] || 0) >= 0.3))
+    patch.set(c, { id: c, what: st.ve[0] || '', why: `<span class="sev CRITICAL">CVSS ${sevOf(c)}</span> ${D.cves.poc?.[c] ? 'public exploit' : 'likely to be exploited'}` });
+  const patchList = [...patch.values()].slice(0, 3);
+
+  const count = (arr, f) => Object.entries(arr.reduce((m, x) => { const k = f(x); if (k) m[k] = (m[k] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1])[0];
+  const topGroup = claims && count(claims, v => v.g), topCountry = claims && count(claims, v => v.c);
+
+  const groupLink = g => { const m = (D.meta?.groups || []).find(x => x.n === g); return m ? `<a href="groups/${esc(m.sl)}.html">${esc(g)}</a>` : `<strong>${esc(g)}</strong>`; };
+  const tile = (n, label, attrs) => `<button class="b-tile${n ? '' : ' zero'}" ${attrs}><b>${n}</b><span>${label}</span></button>`;
+  const tiles = [
+    tile(day.length, day.length === 1 ? 'story' : 'stories', 'data-tab-go="latest"'),
+    tile(zd.length, zd.length === 1 ? 'zero-day' : 'zero-days', 'data-tab-go="zeroday"'),
+    tile(kevNew.length, 'newly exploited', 'data-tab-go="cves" data-sub="kev"'),
+    tile(breaches.length, breaches.length === 1 ? 'breach' : 'breaches', 'data-tab-go="breach"'),
+    claims ? tile(claims.length, 'ransom claims', 'data-tab-go="ransomware"') : '',
+  ].join('');
   const otd = todayInHistory();
   const dateLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
-  const lines = [
-    `<li><strong>${day.length}</strong> ${day.length === 1 ? 'story' : 'stories'} in the last 24 hours${mine.length ? `, <button class="linkish" data-tab-go="mystack"><strong>${mine.length}</strong> about your stack</button>` : ''}${fresh.length && fresh.length < day.length ? ` · <strong>${fresh.length}</strong> new since your last visit (<button class="linkish" id="brief-reset" title="Count new stories from now on">mark as seen</button>)` : ''}.</li>`,
-    kevNew.length ? `<li><strong>${kevNew.length}</strong> newly exploited ${kevNew.length === 1 ? 'vulnerability' : 'vulnerabilities'} added to CISA KEV: ${kevText}${kevNew.length > 3 ? ` <button class="linkish" data-tab-go="cves" data-sub="kev">+${kevNew.length - 3} more</button>` : ''}.</li>` : `<li>No new entries in CISA's exploited-vulnerabilities list.</li>`,
-    zd.length ? `<li><strong>${zd.length}</strong> zero-day / active-exploitation ${zd.length === 1 ? 'story' : 'stories'}, led by <a href="${url(zd[0].u)}" target="_blank" rel="noopener">${esc(zd[0].t)}</a>.</li>` : '',
-    breaches.length ? `<li><strong>${breaches.length}</strong> breach ${breaches.length === 1 ? 'report' : 'reports'}, including <a href="${url(breaches[0].u)}" target="_blank" rel="noopener">${esc(breaches[0].t)}</a>.</li>` : '',
-    rwSince != null ? `<li><strong>${rwSince}</strong> new ransomware leak-site claims.</li>` : '',
-    top ? `<li>Most covered (${top.r.length + 1} outlets): <a href="${url(top.u)}" target="_blank" rel="noopener">${esc(top.t)}</a>.</li>` : '',
-    otd ? `<li class="muted">On this day in ${otd.y}: <a href="${url(otd.u)}" target="_blank" rel="noopener">${esc(otd.t)}</a>.</li>` : '',
-  ].filter(Boolean).join('');
+  const body = `<div class="b-tiles">${tiles}</div>
+    ${fresh.length && fresh.length < day.length ? `<p class="b-fresh"><strong>${fresh.length}</strong> new since your last visit · <button class="linkish" id="brief-reset" title="Count new stories from now on">mark as seen</button></p>` : ''}
+    ${top.length ? `<h3 class="b-h">Top stories</h3><ol class="b-top">${top.map(s => `<li><a href="${url(s.u)}" target="_blank" rel="noopener" data-story="${esc(s.id)}">${esc(s.t)}</a><div class="b-why"><span class="muted">${esc(s.s)}</span> ${why(s)}</div></li>`).join('')}</ol>` : ''}
+    ${patchList.length ? `<h3 class="b-h">Patch now</h3><ul class="b-patch">${patchList.map(p => `<li><button class="linkbtn" data-cve="${p.id}">${p.id}</button> <span class="b-what">${esc(p.what)}</span><div class="b-why">${p.why}</div></li>`).join('')}</ul>` : ''}
+    <h3 class="b-h">Your stack</h3><p class="b-line">${stackSet ? (mine.length ? `<button class="linkish" data-tab-go="mystack"><strong>${mine.length}</strong> ${mine.length === 1 ? 'story' : 'stories'} about products you use →</button>` : 'Nothing about your products today.') : '<button class="linkish" data-open-settings>Tell us what you run</button> to see what affects you.'}</p>
+    ${claims && claims.length ? `<h3 class="b-h">Ransomware</h3><p class="b-line"><strong>${claims.length}</strong> new leak-site claims${topGroup ? `; most active ${groupLink(topGroup[0])} (${topGroup[1]})` : ''}${topCountry ? `; most hit ${esc(regionName(topCountry[0]))} (${topCountry[1]})` : ''}.</p>` : ''}
+    ${otd ? `<p class="b-otd muted">On this day in ${otd.y}: <a href="${url(otd.u)}" target="_blank" rel="noopener">${esc(otd.t)}</a></p>` : ''}`;
   // Collapsed by default on phones so the news is visible straight away.
   const open = el.querySelector('details') ? el.querySelector('details').open : innerWidth > 640;
-  el.innerHTML = `<details class="morning" ${open ? 'open' : ''}><summary class="morning-head"><h2>Daily brief <span class="muted" style="font-weight:500">· ${esc(dateLabel)}</span></h2></summary>
-      <ul>${lines}</ul></details>`;
-  briefCache = `<h2>Daily brief</h2><div class="mini" style="margin:-4px 0 8px">${esc(dateLabel)} · the last 24 hours</div><ul>${lines}</ul>`;
+  el.innerHTML = `<details class="morning" ${open ? 'open' : ''}><summary class="morning-head"><h2>Daily brief <span class="muted" style="font-weight:500">· ${esc(dateLabel)}</span></h2></summary>${body}</details>`;
+  briefCache = `<h2>Daily brief</h2><div class="mini" style="margin:-4px 0 10px">${esc(dateLabel)} · the last 24 hours</div>${body}`;
   el.hidden = false;
 }
 function todayInHistory() {
@@ -2022,6 +2052,7 @@ document.addEventListener('click', e => {
   const el = e.target.closest('button, a');
   if (!el) return;
   const d = el.dataset;
+  if (d.story && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && byId.get(d.story)) { e.preventDefault(); openStory(d.story); return; }
   if (d.preview !== undefined && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { const id = el.closest('.story')?.dataset.id; if (id && byId.get(id)) { e.preventDefault(); openStory(id); return; } }
   if (d.pvSave) { const s = byId.get(d.pvSave); if (s) { toggleSave(s); const on = isSaved(s); el.setAttribute('aria-pressed', on); el.querySelector('.lbl').textContent = on ? 'Saved' : 'Save'; $$(`.story[data-id="${CSS.escape(s.id)}"] [data-save]`).forEach(b => setSaveButton(b, s)); if (state.tab === 'saved') render(); } return; }
   if (d.pvShare) { const s = byId.get(d.pvShare); if (s) { const link = storyLink(s.id); if (navigator.share) navigator.share({ title: s.t, url: link }).catch(() => {}); else navigator.clipboard?.writeText(link).then(() => toast('Link copied'), () => toast(link)); } return; }
