@@ -47,7 +47,8 @@ const TABS = [
   { id: 'sources', label: 'Sources' },
 ];
 const TAB = Object.fromEntries(TABS.map(t => [t.id, t]));
-const regionName = (() => { try { const d = new Intl.DisplayNames(['en'], { type: 'region' }); return c => { try { return c ? d.of(c) : ''; } catch { return c; } }; } catch { return c => c; } })();
+// Country names in the interface language; created on first use (the language is known only after start-up).
+const regionName = (() => { let d = null; return c => { if (!c) return ''; try { d ||= new Intl.DisplayNames([LOC || 'en'], { type: 'region' }); return d.of(c) || c; } catch { return c; } }; })();
 
 // ---------- state ----------
 const params = new URLSearchParams(location.search);
@@ -67,6 +68,89 @@ const D = { news: null, cves: null, rw: null, supply: null, sources: null, breac
 // Per-browser settings: vendors/keywords you run, notification choices, headline language.
 const settings = Object.assign({ stack: { vendors: [], keywords: [] }, notify: { on: false, zeroday: true, kev: true, stack: true, saved: true }, lang: '' }, store.get('settings', {}));
 const saveSettings = () => { store.set('settings', settings); syncSwState(); };
+// ---------- interface language ----------
+// The interface is written in English. Other languages come from public/i18n/<code>.json:
+// { "English text": "translation", "{0} stories in the last 24 hours": "… {0} …" }. Text on screen is
+// swapped as it appears (a MutationObserver), so templates stay plain English. Headlines, summaries,
+// names and indicators are never touched (I18N_SKIP); the on-device translator handles headlines.
+const UI_LANGS = { en: 'English', ar: 'العربية', de: 'Deutsch', es: 'Español', fr: 'Français', pt: 'Português', ru: 'Русский', zh: '中文' };
+const uiLang = (() => {
+  if (UI_LANGS[settings.ui]) return settings.ui;
+  for (const l of navigator.languages || [navigator.language || '']) { const c = String(l).slice(0, 2).toLowerCase(); if (UI_LANGS[c]) return c; }
+  return 'en';
+})();
+const LOC = uiLang === 'en' ? undefined : ({ zh: 'zh-CN', pt: 'pt-BR' }[uiLang] || uiLang);
+const I18N = { on: false, exact: new Map(), pats: [], memo: new Map(), miss: params.has('i18n-audit') ? new Set() : null };
+const I18N_SKIP = 'script,style,code,pre,kbd,textarea,[translate="no"],.head h3 a,.rtitle,p.sum,.ai-note > :not(span),.more ul,.hero-outlets,.pv-title,.pv-sum,.pv-outlets a,.b-top a,.rel a,.src,.rsrc,.au button,.chip.actor,.chip.malware,.chip.topic,.chip.cve,.ioc-list,.clamp,.inc-line button,.widget li a,.cr-title,.brand span';
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+async function loadLanguage() {
+  if (uiLang === 'en') return;
+  document.documentElement.lang = uiLang;
+  if (uiLang === 'ar') document.documentElement.dir = 'rtl';
+  let dict = {};
+  try { dict = await (await fetch(`i18n/${uiLang}.json`)).json(); } catch { return; }
+  for (const [k, v] of Object.entries(dict)) {
+    if (!v || k === v) continue;
+    if (!/\{\d+\}/.test(k)) { I18N.exact.set(k, v); continue; }
+    const parts = k.split(/(\{\d+\})/).filter(p => p !== ''), order = [];
+    const re = new RegExp('^' + parts.map(p => { const m = p.match(/^\{(\d+)\}$/); if (!m) return reEsc(p); order.push(+m[1]); return '([\\s\\S]*?)'; }).join('') + '$');
+    const lit = parts.filter(p => !/^\{\d+\}$/.test(p)).sort((a, b) => b.length - a.length)[0] || '';
+    if (lit.replace(/[^A-Za-z]/g, '').length < 3) continue;             // too generic to match safely
+    I18N.pats.push({ re, order, v, lit });
+  }
+  I18N.pats.sort((a, b) => b.lit.length - a.lit.length);                 // most specific first
+  I18N.on = true;
+  trDom(document.body);
+  if (I18N.miss) setInterval(() => { let el = document.getElementById('i18n-miss'); if (!el) { el = document.createElement('script'); el.type = 'application/json'; el.id = 'i18n-miss'; document.head.append(el); } el.textContent = JSON.stringify([...I18N.miss]); }, 500);
+  new MutationObserver(muts => {
+    for (const m of muts) {
+      if (m.type === 'attributes') { trAttrs(m.target); continue; }
+      for (const n of m.addedNodes) {
+        if (n.nodeType === 1) trDom(n);
+        else if (n.nodeType === 3 && n.parentElement && !n.parentElement.closest(I18N_SKIP)) { const x = trText(n.data); if (x != null && x !== n.data) n.data = x; }
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['title', 'placeholder', 'aria-label'] });
+}
+function lookup(k) {
+  const hit = I18N.exact.get(k); if (hit != null) return hit;
+  for (const p of I18N.pats) {
+    if (p.lit && !k.includes(p.lit)) continue;
+    const m = k.match(p.re); if (!m) continue;
+    const vals = m.slice(1);
+    return p.v.replace(/\{(\d+)\}/g, (_, i) => { const v = vals[p.order.indexOf(+i)] ?? ''; return I18N.exact.get(v.trim()) ?? v; });
+  }
+  return null;
+}
+// Translates one string, keeping its surrounding spaces and separators ("· by …", "— check …").
+function trText(t) {
+  if (!I18N.on || !/[A-Za-z]/.test(t)) return null;
+  if (I18N.memo.has(t)) return I18N.memo.get(t);
+  const m = t.match(/^(\s*)([\s\S]*?)(\s*)$/);
+  let r = lookup(m[2]);
+  if (r == null) { const s = m[2].match(/^([·|•,;:–—\s-]*)([\s\S]*?)([·|•–—\s-]*)$/); if (s && (s[1] || s[3]) && s[2]) { const x = lookup(s[2]); if (x != null) r = s[1] + x + s[3]; } }
+  if (r != null) r = m[1] + r + m[3];
+  if (I18N.memo.size > 5000) I18N.memo.clear();
+  I18N.memo.set(t, r);
+  return r;
+}
+function trAttrs(el) {
+  if (!el.getAttribute || el.closest(I18N_SKIP)) return;
+  for (const a of ['title', 'placeholder', 'aria-label']) { const v = el.getAttribute(a); if (!v) continue; const x = trText(v); if (x != null && x !== v) el.setAttribute(a, x); }
+}
+function trDom(root) {
+  if (!I18N.on) return;
+  if (root.nodeType === 1 && root.closest(I18N_SKIP)) return;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n; (n = w.nextNode());) {
+    const p = n.parentElement; if (!p || !/[A-Za-z]/.test(n.data) || p.closest(I18N_SKIP)) continue;
+    const x = trText(n.data); if (x != null && x !== n.data) n.data = x;
+    else if (x == null && I18N.miss && /[A-Za-z]{2}/.test(n.data)) I18N.miss.add(n.data.trim());
+  }
+  trAttrs(root);
+  for (const el of root.querySelectorAll('[title],[placeholder],[aria-label]')) trAttrs(el);
+}
+
 // "Since your last visit": fixed for the whole browser session.
 const sinceVisit = (() => {
   let v; try { v = +sessionStorage.getItem('cih.since'); } catch {}
@@ -85,17 +169,17 @@ const fmtAgo = t => {
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
   if (s < 86400 * 7) return `${Math.floor(s / 86400)}d ago`;
-  return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return new Date(t).toLocaleDateString(LOC, { month: 'short', day: 'numeric' });
 };
-const fmtFull = t => new Date(t).toLocaleString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-const fmtShort = t => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-const fmtDate = t => new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });   // e.g. 3 Oct 2026
+const fmtFull = t => new Date(t).toLocaleString(LOC, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const fmtShort = t => new Date(t).toLocaleString(LOC, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const fmtDate = t => new Date(t).toLocaleDateString(LOC, { year: 'numeric', month: 'short', day: 'numeric' });   // e.g. 3 Oct 2026
 const fmtDay = t => {
   const d = new Date(t), today = new Date(); today.setHours(0, 0, 0, 0);
   const diff = Math.round((today - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / DAY);
   if (diff === 0) return 'Today';
   if (diff === 1) return 'Yesterday';
-  return d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  return d.toLocaleDateString(LOC, { weekday: 'long', month: 'long', day: 'numeric' });
 };
 
 // ---------- data loading ----------
@@ -585,7 +669,7 @@ function renderBrief() {
     claims ? tile(claims.length, 'ransom claims', 'data-tab-go="ransomware"') : '',
   ].join('');
   const otd = todayInHistory();
-  const dateLabel = new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  const dateLabel = new Date().toLocaleDateString(LOC, { weekday: 'long', day: 'numeric', month: 'long' });
   const body = `<div class="b-tiles">${tiles}</div>
     ${fresh.length && fresh.length < day.length ? `<p class="b-fresh"><strong>${fresh.length}</strong> new since your last visit · <button class="linkish" id="brief-reset" title="Count new stories from now on">mark as seen</button></p>` : ''}
     ${top.length ? `<h3 class="b-h">Top stories</h3><ol class="b-top">${top.map(s => `<li><a href="${url(s.u)}" target="_blank" rel="noopener" data-story="${esc(s.id)}">${esc(s.t)}</a><div class="b-why"><span class="muted">${esc(s.s)}</span> ${why(s)}</div></li>`).join('')}</ol>` : ''}
@@ -793,7 +877,7 @@ function renderCves() {
     if (q) rows = rows.filter(k => text(k.id).includes(q));
     if (state.cvePoc) rows = rows.filter(k => hasPoc(k.id));
     body = `<p class="lede">The newest entries in CISA's <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener">Known Exploited Vulnerabilities catalog</a>: confirmed exploitation in the wild. These should be patched first.</p>` +
-      list(rows.map(k => cveRow(k.id, { terms, side: `<div class="cr-when">Added ${new Date(k.d + 'T12:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</div><div class="cr-stat">US federal deadline <b>${new Date(k.due + 'T12:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</b></div>` })));
+      list(rows.map(k => cveRow(k.id, { terms, side: `<div class="cr-when">Added ${new Date(k.d + 'T12:00:00Z').toLocaleDateString(LOC, { month: 'short', day: 'numeric', year: 'numeric' })}</div><div class="cr-stat">US federal deadline <b>${new Date(k.due + 'T12:00:00Z').toLocaleDateString(LOC, { month: 'short', day: 'numeric' })}</b></div>` })));
   } else if (sub === 'new') {
     const order = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
     let rows = D.cves.recent || [];
@@ -934,7 +1018,7 @@ function renderRansomware() {
   const days = R.days10 || [];
   const maxDay = Math.max(1, ...days.map(d => d.n));
   const sel = days.find(d => d.d === state.rwSel) || days[days.length - 1];
-  const dfmt = (d, o) => new Date(d + 'T12:00:00Z').toLocaleDateString(undefined, { ...o, timeZone: 'UTC' });
+  const dfmt = (d, o) => new Date(d + 'T12:00:00Z').toLocaleDateString(LOC, { ...o, timeZone: 'UTC' });
   const topList = (arr, label = x => esc(x)) => arr.length ? arr.map(([k, n]) => `${label(k)} <span class="muted">${n}</span>`).join(', ') : '<span class="muted">—</span>';
   const strip = days.length ? `<section class="panel d10-panel"><div class="panel-head"><h2>Last 10 days</h2><span class="muted">${days.reduce((a, d) => a + d.n, 0)} claims</span></div>
     <div class="d10" role="group" aria-label="Claims per day">${days.map(d => `<button class="d10-day" data-rwsel="${d.d}" aria-pressed="${d === sel}" title="${d.n} claims on ${esc(dfmt(d.d, { weekday: 'long', month: 'long', day: 'numeric' }))}">
@@ -959,7 +1043,7 @@ function renderRansomware() {
         <div class="vmeta">${grp ? `<a class="chip tag ransomware" href="groups/${grp.sl}.html">${esc(v.g)}</a>` : `<span class="chip tag ransomware">${esc(v.g)}</span>`}${v.a && v.a !== 'Not Found' ? `<span class="chip">${esc(v.a)}</span>` : ''}${v.c ? `<button class="chip" data-rwcountry="${esc(v.c)}">${esc(regionName(v.c))}</button>` : ''}</div>
         ${v.w ? `<div class="vdom" title="Victim domain as claimed (not linked)">${esc(v.w.replace(/^https?:\/\//, ''))}</div>` : ''}
         ${v.x ? `<p class="vdesc">${esc(v.x)}</p>` : ''}
-        <div class="vdates"><span title="${esc(fmtFull(v.d))}">Discovered ${fmtAgo(v.d)}</span>${v.p ? `<span title="Date the group says the attack happened">Attack date ${new Date(v.p).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>` : ''}</div>
+        <div class="vdates"><span title="${esc(fmtFull(v.d))}">Discovered ${fmtAgo(v.d)}</span>${v.p ? `<span title="Date the group says the attack happened">Attack date ${new Date(v.p).toLocaleDateString(LOC, { month: 'short', day: 'numeric' })}</span>` : ''}</div>
         ${v.n ? `<div class="vnews">In the news: <a href="${url(v.n[1])}" target="_blank" rel="noopener">${esc(v.n[0])}</a> <span class="muted">— ${esc(v.n[2])}</span></div>` : ''}
       </article>`;
     }).join('') || '<div class="empty">No matching claims.</div>'}</div>
@@ -975,7 +1059,7 @@ function renderRansomware() {
     const daily = R.daily.slice(-30), tickMax = Math.ceil(Math.max(1, ...daily.map(d => d[1])) / 10) * 10;
     const chart = `<div class="cols" role="img" aria-label="Claimed victims per day, last 30 days">
       <span class="ymax">${tickMax}</span><span class="gridline" style="top:18px"></span><span class="gridline" style="top:calc(18px + (100% - 18px)/2)"></span>
-      ${daily.map(([d, n]) => `<div class="col" data-tip="${esc(new Date(d + 'T00:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }))}: ${n} claims"><i style="height:${(n / tickMax) * 100}%"></i></div>`).join('')}
+      ${daily.map(([d, n]) => `<div class="col" data-tip="${esc(new Date(d + 'T00:00:00Z').toLocaleDateString(LOC, { month: 'short', day: 'numeric', timeZone: 'UTC' }))}: ${n} claims"><i style="height:${(n / tickMax) * 100}%"></i></div>`).join('')}
     </div><div class="cols-axis"><span>${daily[0]?.[0] || ''}</span><span>${daily[daily.length - 1]?.[0] || ''}</span></div>`;
     body = `<div class="panel"><h2>Claimed victims per day</h2><p class="desc">Last 30 days, by date discovered on leak sites.</p>${chart}</div>
     ${D.rw.countryDaily ? mapHtml() : ''}
@@ -1087,7 +1171,7 @@ function renderPatch() {
   const next = rows.find(r => r.pt >= now);
   const days = Math.round((next.pt - now) / DAY);
   const nextOracle = rows.find(r => r.oracle && r.oracle >= now);
-  const f = d => d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  const f = d => d.toLocaleDateString(LOC, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
   const mon = (y, m) => new Date(y, m, 1).toLocaleDateString('en-US', { month: 'short' });
   const { list, terms } = filterStories(s => /patch tuesday|security updates? (for|released)|out-of-band|CPU \w+ 20\d\d|critical patch update|security bulletin/i.test(s.t) && !s.b);
   $('#view').innerHTML = `
@@ -1096,7 +1180,7 @@ function renderPatch() {
     ${nextOracle ? `<div><div class="k muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.04em;font-weight:600">Next Oracle Critical Patch Update</div><div style="font-size:24px;font-weight:700">${f(nextOracle.oracle)}</div><div>${Math.round((nextOracle.oracle - now) / DAY)} days · quarterly</div></div>` : ''}
   </div><p class="desc" style="margin-top:12px">Dates are calculated from each vendor's published schedule (second Tuesday of the month; Oracle: third Tuesday of Jan/Apr/Jul/Oct; Android bulletins: usually the first Monday). Emergency out-of-band fixes can land any day — watch the <button class="linkish" data-tab-go="zeroday">Zero-days</button> tab.</p></div>
   <div class="panel"><h2>Calendar</h2><div class="table-wrap"><table class="cal"><thead><tr><th>Month</th><th>Patch Tuesday</th><th>Release notes</th><th>Oracle CPU</th><th>Android bulletin</th></tr></thead><tbody>
-  ${rows.map(r => `<tr class="${r === next ? 'next' : r.pt < now ? 'past' : ''}"><td>${new Date(r.y, r.m, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</td><td class="nowrap">${f(r.pt)}${r === next ? ' <strong>← next</strong>' : ''}</td>
+  ${rows.map(r => `<tr class="${r === next ? 'next' : r.pt < now ? 'past' : ''}"><td>${new Date(r.y, r.m, 1).toLocaleDateString(LOC, { month: 'long', year: 'numeric' })}</td><td class="nowrap">${f(r.pt)}${r === next ? ' <strong>← next</strong>' : ''}</td>
     <td class="nowrap"><a href="https://msrc.microsoft.com/update-guide/releaseNote/${r.y}-${mon(r.y, r.m)}" target="_blank" rel="noopener">Microsoft</a> · <a href="https://helpx.adobe.com/security.html" target="_blank" rel="noopener">Adobe</a> · <a href="https://support.sap.com/en/my-support/knowledge-base/security-notes-news.html" target="_blank" rel="noopener">SAP</a></td>
     <td class="nowrap">${r.oracle ? `<a href="https://www.oracle.com/security-alerts/cpu${mon(r.y, r.m).toLowerCase()}${r.y}.html" target="_blank" rel="noopener">${f(r.oracle)}</a>` : '<span class="muted">—</span>'}</td>
     <td class="nowrap"><a href="https://source.android.com/docs/security/bulletin/${r.y}-${String(r.m + 1).padStart(2, '0')}-01" target="_blank" rel="noopener">~${f(r.android)}</a></td></tr>`).join('')}
@@ -1316,7 +1400,7 @@ function renderTrends() {
     ${trendTable('Trending malware', trendRows(s => s.mw || []), k => `<button class="linkish" data-q="malware:&quot;${esc(k)}&quot;">${esc(k)}</button>`)}
     ${trendTable('Trending topics', trendRows(s => s.tg.filter(t => !['research', 'advisory', 'vuln'].includes(t))), k => `<button class="linkish" data-q="tag:${k}">${esc(TAG_LABELS[k] || k)}</button>`)}
   </div>
-  ${otd.length ? `<div class="panel"><h2>This week in security history</h2><ul class="rel">${otd.map(e => `<li><strong>${new Date(`2000-${e.md}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${e.y}</strong>${e.i === 0 ? ' <span class="sev HIGH">today</span>' : ''} — <a href="${url(e.u)}" target="_blank" rel="noopener">${esc(e.t)}</a></li>`).join('')}</ul></div>` : ''}`;
+  ${otd.length ? `<div class="panel"><h2>This week in security history</h2><ul class="rel">${otd.map(e => `<li><strong>${new Date(`2000-${e.md}T12:00:00Z`).toLocaleDateString(LOC, { month: 'short', day: 'numeric' })}, ${e.y}</strong>${e.i === 0 ? ' <span class="sev HIGH">today</span>' : ''} — <a href="${url(e.u)}" target="_blank" rel="noopener">${esc(e.t)}</a></li>`).join('')}</ul></div>` : ''}`;
 }
 async function shareImage() {
   const W = weekNumbers(), c = document.createElement('canvas'); c.width = 1200; c.height = 630;
@@ -1356,7 +1440,7 @@ async function drawMap(dayIdx = 30) {
   if (!el.querySelector('svg')) el.innerHTML = `<svg viewBox="0 0 ${world.w} ${world.h}" role="img" aria-label="World map of claimed ransomware victims">${Object.entries(world.paths).map(([c, d]) => `<path data-cc="${c}" d="${d}"/>`).join('')}</svg>`;
   for (const p of el.querySelectorAll('path')) { const c = p.dataset.cc, n = counts[c] || 0; p.setAttribute('class', n ? 'm' + bin(n) : 'm0'); p.dataset.tip = `${regionName(c)}: ${n} claim${n === 1 ? '' : 's'}`; }
   const lastDay = upto[upto.length - 1]?.[0];
-  if ($('#map-label')) $('#map-label').textContent = lastDay ? `through ${new Date(lastDay + 'T12:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : '';
+  if ($('#map-label')) $('#map-label').textContent = lastDay ? `through ${new Date(lastDay + 'T12:00:00Z').toLocaleDateString(LOC, { month: 'short', day: 'numeric' })}` : '';
 }
 let mapTimer;
 function playMap() {
@@ -1397,6 +1481,8 @@ function openSettings() {
   <p class="desc">${isIPhone() && !installed() ? '<strong>On iPhone, install Threat Recap to your home screen first</strong> (Share → Add to Home Screen), then turn this on from the installed app. ' : ''}Zero-days, newly exploited CVEs and stories about your stack are pushed to this device after each update (about every 20 minutes). Your stack's vendor names are stored with the push address so the right alerts reach you; nothing else is.</p>` : ''}
   <button class="save" id="n-test">Send a test notification</button>`}
   ${mutedPanel()}
+  <h3>Language</h3>
+  <label class="field">Interface language<select id="ui-lang">${Object.entries(UI_LANGS).map(([c, l]) => `<option value="${c}" ${uiLang === c ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
   <h3>Headline language</h3>
   <label class="field">Translate headlines into<select id="lang">${langs.map(([c, l]) => `<option value="${c}" ${settings.lang === c ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
   <p class="desc" id="lang-note">${translatorNote()}</p>
@@ -1422,6 +1508,8 @@ async function applySettingsFromDrawer() {
   if (wantPush) { try { await pushSubscribe(); settings.notify.push = true; pushMsg = ' · push alerts on'; } catch (e) { settings.notify.push = false; pushMsg = ` · push alerts failed: ${e.message}`; } }
   else if (settings.notify.push) { await pushUnsubscribe().catch(() => {}); settings.notify.push = false; pushMsg = ' · push alerts off'; }
   settings.lang = $('#lang', dr)?.value || '';
+  const ui = $('#ui-lang', dr)?.value;
+  if (ui && ui !== uiLang) { settings.ui = ui; saveSettings(); location.reload(); return; }
   saveSettings(); closeDrawer(); render(); toast('Settings saved' + pushMsg);
 }
 
@@ -1529,14 +1617,15 @@ async function syncSwState() {
 // ----- Translation (browser built-in, on-device) -----
 const trCache = new Map(); let translator = null, translatorLang = '';
 async function translateVisible() {
-  if (!settings.lang || !('Translator' in self)) return;
+  const tl = settings.lang || (uiLang !== 'en' ? uiLang : '');
+  if (!tl || !('Translator' in self)) return;
   try {
-    if (translatorLang !== settings.lang) { translator = await self.Translator.create({ sourceLanguage: 'en', targetLanguage: settings.lang }); translatorLang = settings.lang; }
+    if (translatorLang !== tl) { translator = await self.Translator.create({ sourceLanguage: 'en', targetLanguage: tl }); translatorLang = tl; }
     for (const a of $$('#view .story h3 a').slice(0, 80)) {
       const orig = a.dataset.orig || a.textContent; a.dataset.orig = orig;
-      const key = settings.lang + '|' + orig;
+      const key = tl + '|' + orig;
       if (!trCache.has(key)) trCache.set(key, await translator.translate(orig));
-      a.textContent = trCache.get(key); a.title = orig; a.lang = settings.lang;
+      a.textContent = trCache.get(key); a.title = orig; a.lang = tl;
     }
   } catch { /* unsupported language pair or download declined */ }
 }
@@ -1670,7 +1759,7 @@ function timelineHtml(events) {
   let lastDay = '';
   return `<ol class="timeline">${events.map(e => {
     const d = fmtDay(e.d), head = d !== lastDay ? `<li class="tl-day">${esc(d)}</li>` : ''; lastDay = d;
-    return head + `<li class="tl-ev tl-${e.k}"><span class="tl-time">${new Date(e.d).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span><span class="tl-kind">${EV_KIND[e.k] || e.k}</span><a href="${url(e.u)}" target="_blank" rel="noopener" data-open>${esc(e.t)}</a>${e.s ? ` <span class="muted">— ${esc(e.s)}</span>` : ''}</li>`;
+    return head + `<li class="tl-ev tl-${e.k}"><span class="tl-time">${new Date(e.d).toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' })}</span><span class="tl-kind">${EV_KIND[e.k] || e.k}</span><a href="${url(e.u)}" target="_blank" rel="noopener" data-open>${esc(e.t)}</a>${e.s ? ` <span class="muted">— ${esc(e.s)}</span>` : ''}</li>`;
   }).join('')}</ol>`;
 }
 function renderDeveloping() {
@@ -1691,7 +1780,7 @@ function renderDeveloping() {
     <div class="dev-list">${rows.map(i => {
       const kinds = new Set(i.events.map(e => e.k));
       return `<article class="dev">
-        <div class="dev-meta"><span class="live${Date.now() - i.last < DAY ? ' on' : ''}">${Date.now() - i.last < DAY ? 'Active today' : `Updated ${fmtAgo(i.last)}`}</span> · ${i.n} stories · ${i.outlets} outlets · since ${new Date(i.first).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</div>
+        <div class="dev-meta"><span class="live${Date.now() - i.last < DAY ? ' on' : ''}">${Date.now() - i.last < DAY ? 'Active today' : `Updated ${fmtAgo(i.last)}`}</span> · ${i.n} stories · ${i.outlets} outlets · since ${new Date(i.first).toLocaleDateString(LOC, { month: 'short', day: 'numeric' })}</div>
         <h3><button class="linkish" data-inc="${esc(i.id)}">${esc(i.title)}</button></h3>
         <div class="dev-flags">${kinds.has('kev') ? '<span class="kev">KEV</span>' : ''}${kinds.has('poc') ? '<span class="poc">PoC</span>' : ''}${kinds.has('patch') ? '<span class="why">Patch available</span>' : ''}${(i.cves || []).slice(0, 4).map(c => `<button class="linkbtn" data-cve="${c}">${c}</button>`).join(' ')}</div>
         ${timelineHtml(i.events.slice(-4).reverse())}
@@ -1803,7 +1892,7 @@ async function drawLiveMap() {
     <g class="marks">${Object.entries(counts).filter(([c]) => world.centers[c]).sort((a, b) => b[1] - a[1]).map(([c, n]) => { const [x, y] = world.centers[c]; return `<g class="mk${recent.has(c) ? ' fresh' : ''}" data-tip="${esc(regionName(c))}: ${n} claim${n > 1 ? 's' : ''}" transform="translate(${x} ${y})"><circle class="pulse" r="${r(n)}"/><circle class="dot" r="${r(n)}"/>${n >= 5 ? `<text dy="3.5">${n}</text>` : ''}</g>`; }).join('')}</g>
     <g class="pings"></g></svg>`;
   const tick = $('#ticker');
-  const line = v => `<li><span class="t">${new Date(v.d).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>${flag(v.c)} <b>${esc(v.g)}</b> claimed <span class="v">${esc(v.t)}</span></li>`;
+  const line = v => `<li><span class="t">${new Date(v.d).toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' })}</span>${flag(v.c)} <b>${esc(v.g)}</b> claimed <span class="v">${esc(v.t)}</span></li>`;
   tick.innerHTML = claims.slice(-25).reverse().map(line).join('') || '<li class="muted">No claims in this period.</li>';
   $('#live-replay').onclick = () => replayLive(world, claims, line);
 }
@@ -1846,8 +1935,8 @@ function arEnsure(need) {
     .finally(() => { AR.loading = false; if (state.tab === 'archive') render(); });
   return false;
 }
-const monthName = m => new Date(m + '-15T12:00:00Z').toLocaleDateString(undefined, { month: 'long', timeZone: 'UTC' });
-const monthShort = m => new Date(m + '-15T12:00:00Z').toLocaleDateString(undefined, { month: 'short', timeZone: 'UTC' });
+const monthName = m => new Date(m + '-15T12:00:00Z').toLocaleDateString(LOC, { month: 'long', timeZone: 'UTC' });
+const monthShort = m => new Date(m + '-15T12:00:00Z').toLocaleDateString(LOC, { month: 'short', timeZone: 'UTC' });
 
 function renderArchive() {
   const loading = '<div class="empty">Loading the archive…</div>';
@@ -1885,7 +1974,7 @@ function renderArchive() {
       let lastDay = '';
       body = `<div class="toolbar"><div class="seg" role="group" aria-label="Topic">${tags.map(([v, l]) => `<button data-artag="${v}" aria-pressed="${(state.arTag || '') === v}">${l}</button>`).join('')}</div><span class="spacer"></span><span class="muted">${rows.length.toLocaleString()} stories${sel === 'all' ? ` in ${idx.year}` : ` in ${monthName(sel)}`}</span></div>
         <div class="ar-list">${rows.slice(0, shown).map(x => {
-          const d = new Date(x.d).toLocaleDateString(undefined, { weekday: 'short', month: 'long', day: 'numeric', timeZone: 'UTC' });
+          const d = new Date(x.d).toLocaleDateString(LOC, { weekday: 'short', month: 'long', day: 'numeric', timeZone: 'UTC' });
           const hd = d !== lastDay ? `<div class="day">${esc(d)}</div>` : ''; lastDay = d;
           return hd + `<article class="ar-row">${avatar(x.s)}<span class="rsrc">${esc(x.s)}</span><span class="ar-t"><a href="${url(x.u)}" target="_blank" rel="noopener">${highlight(x.t, terms)}</a>${(x.cv || []).slice(0, 2).map(c => ` <button class="linkbtn" data-cve="${c}">${c}</button>`).join('')}</span><a class="ar-wb" href="${url(wayback(x.u))}" target="_blank" rel="noopener" title="Archived copy on the Wayback Machine">archived</a></article>`;
         }).join('') || '<div class="empty">No stories match.</div>'}</div>${more(rows.length, shown)}`;
@@ -1895,7 +1984,7 @@ function renderArchive() {
       if (q) rows = rows.filter(r => `${r.id} ${r.x} ${r.cwe || ''}`.toLowerCase().includes(q));
       rows.sort((a, b) => b.p - a.p);
       body = `<div class="toolbar"><div class="seg" role="group" aria-label="Severity">${[['CRITICAL', 'Critical'], ['HIGH+', 'High and critical'], ['ALL', 'All']].map(([v, l]) => `<button data-sev="${v}" aria-pressed="${state.sevFilter === v}">${l}</button>`).join('')}</div><span class="spacer"></span><span class="muted">${rows.length.toLocaleString()} CVEs</span></div>
-        <div class="ar-cves">${rows.slice(0, shown).map(r => `<article class="ar-cve"><span class="ar-date">${new Date(r.p).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })}</span><button class="cr-id" data-cve="${r.id}">${r.id}</button><span>${r.s != null ? `<span class="sev ${r.v}">${r.s}</span>` : '<span class="sev NONE">–</span>'}${D.cves.kevIndex?.[r.id] ? ' <span class="kev">KEV</span>' : ''}${D.cves.poc?.[r.id] ? ' <span class="poc">PoC</span>' : ''}</span><span class="ar-x">${highlight(r.x || '', terms)}</span></article>`).join('') || '<div class="empty">No CVEs match.</div>'}</div>${more(rows.length, shown)}`;
+        <div class="ar-cves">${rows.slice(0, shown).map(r => `<article class="ar-cve"><span class="ar-date">${new Date(r.p).toLocaleDateString(LOC, { month: 'short', day: 'numeric', timeZone: 'UTC' })}</span><button class="cr-id" data-cve="${r.id}">${r.id}</button><span>${r.s != null ? `<span class="sev ${r.v}">${r.s}</span>` : '<span class="sev NONE">–</span>'}${D.cves.kevIndex?.[r.id] ? ' <span class="kev">KEV</span>' : ''}${D.cves.poc?.[r.id] ? ' <span class="poc">PoC</span>' : ''}</span><span class="ar-x">${highlight(r.x || '', terms)}</span></article>`).join('') || '<div class="empty">No CVEs match.</div>'}</div>${more(rows.length, shown)}`;
     }
   } else if (sub === 'kev') {
     if (!arEnsure([['kev']])) { $('#view').innerHTML = head + loading; return; }
@@ -1908,15 +1997,15 @@ function renderArchive() {
     if (q) rows = rows.filter(v => `${v.t} ${v.g} ${v.c} ${regionName(v.c)} ${v.a} ${v.w}`.toLowerCase().includes(q));
     const top = k => { const m = {}; for (const v of rows) if (v[k]) m[v[k]] = (m[v[k]] || 0) + 1; return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 8); };
     body = `<div class="grid-2" style="margin-bottom:20px"><div class="panel"><h2>Top groups</h2>${bars(top('g'))}</div><div class="panel"><h2>Top countries</h2>${bars(top('c'), { label: c => regionName(c) })}</div></div>
-      <div class="table-wrap"><table><thead><tr><th>Discovered</th><th>Victim (as claimed)</th><th>Group</th><th>Country</th><th>Sector</th></tr></thead><tbody>${rows.slice(0, shown).map(v => `<tr><td class="nowrap">${new Date(v.d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })}</td><td>${esc(v.t)}</td><td class="nowrap">${esc(v.g)}</td><td class="nowrap">${flag(v.c)} ${esc(regionName(v.c))}</td><td>${esc(v.a)}</td></tr>`).join('')}</tbody></table></div>${more(rows.length, shown)}`;
+      <div class="table-wrap"><table><thead><tr><th>Discovered</th><th>Victim (as claimed)</th><th>Group</th><th>Country</th><th>Sector</th></tr></thead><tbody>${rows.slice(0, shown).map(v => `<tr><td class="nowrap">${new Date(v.d).toLocaleDateString(LOC, { month: 'short', day: 'numeric', timeZone: 'UTC' })}</td><td>${esc(v.t)}</td><td class="nowrap">${esc(v.g)}</td><td class="nowrap">${flag(v.c)} ${esc(regionName(v.c))}</td><td>${esc(v.a)}</td></tr>`).join('')}</tbody></table></div>${more(rows.length, shown)}`;
   } else if (sub === 'hibp') {
     if (!arEnsure([['breaches']])) { $('#view').innerHTML = head + loading; return; }
     let rows = AR.breaches; if (q) rows = rows.filter(b => `${b.n} ${b.dom} ${b.dc.join(' ')}`.toLowerCase().includes(q));
-    body = `<div class="table-wrap"><table class="breach-table"><thead><tr><th>Added to HIBP</th><th>Breach</th><th>Accounts</th><th>Data exposed</th><th>Breach date</th></tr></thead><tbody>${rows.map(b => `<tr><td class="nowrap">${new Date(b.ad).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })}</td><td><b>${esc(b.n)}</b><div class="clamp muted">${esc(b.x)}</div></td><td class="num">${fmtCount(b.c)}</td><td><div class="clamp">${esc(b.dc.join(', '))}</div></td><td class="nowrap">${esc(b.bd)}</td></tr>`).join('')}</tbody></table></div>`;
+    body = `<div class="table-wrap"><table class="breach-table"><thead><tr><th>Added to HIBP</th><th>Breach</th><th>Accounts</th><th>Data exposed</th><th>Breach date</th></tr></thead><tbody>${rows.map(b => `<tr><td class="nowrap">${new Date(b.ad).toLocaleDateString(LOC, { month: 'short', day: 'numeric', timeZone: 'UTC' })}</td><td><b>${esc(b.n)}</b><div class="clamp muted">${esc(b.x)}</div></td><td class="num">${fmtCount(b.c)}</td><td><div class="clamp">${esc(b.dc.join(', '))}</div></td><td class="nowrap">${esc(b.bd)}</td></tr>`).join('')}</tbody></table></div>`;
   } else {
     const full = idx.sources.filter(s => s.first && s.first < Date.UTC(idx.year, 1, 1)).length;
     body = `<p class="desc">How far back each source goes in this archive. <b>${full}</b> of ${idx.sources.length} sources reach back to January. “Wayback” means rebuilt from saved copies of the feed; “paging” from the site’s own older feed pages; “live” only from our regular updates.</p>
-      <div class="table-wrap"><table><thead><tr><th>Source</th><th>Stories this year</th><th>Earliest</th><th>Recovered via</th></tr></thead><tbody>${idx.sources.map(s => `<tr><td class="nowrap"><span class="srcname">${avatar(s.s)}${esc(s.s)}</span></td><td class="num">${s.n.toLocaleString()}</td><td class="nowrap">${s.first ? new Date(s.first).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '<span class="muted">—</span>'}</td><td>${esc(s.via)}</td></tr>`).join('')}</tbody></table></div>`;
+      <div class="table-wrap"><table><thead><tr><th>Source</th><th>Stories this year</th><th>Earliest</th><th>Recovered via</th></tr></thead><tbody>${idx.sources.map(s => `<tr><td class="nowrap"><span class="srcname">${avatar(s.s)}${esc(s.s)}</span></td><td class="num">${s.n.toLocaleString()}</td><td class="nowrap">${s.first ? new Date(s.first).toLocaleDateString(LOC, { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '<span class="muted">—</span>'}</td><td>${esc(s.via)}</td></tr>`).join('')}</tbody></table></div>`;
   }
   $('#view').innerHTML = head + body;
 }
@@ -1925,11 +2014,11 @@ function renderArchive() {
 const LM_CATS = [['all', 'All'], ['windows', 'Windows & AD'], ['linux', 'Linux'], ['edge', 'VPN & edge devices'], ['web', 'Servers & apps'], ['mail', 'Email'], ['client', 'Office & files'], ['mobile', 'Mobile'], ['hw', 'Hardware'], ['supply', 'Supply chain'], ['technique', 'No-CVE techniques']];
 // "Dec 2021" when the CVE was published in the landmark year; otherwise the year plus the CVE's own date
 // (e.g. ESXiArgs: a 2021 CVE that became a landmark in the 2023 ransomware campaign).
-const monYear = t => new Date(t).toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
+const monYear = t => new Date(t).toLocaleDateString(LOC, { month: 'short', year: 'numeric', timeZone: 'UTC' });
 function lmDate(l) {
   const sameYear = l.pub && new Date(l.pub).getUTCFullYear() === l.year;
   const kev = l.kevAt ? `<span class="lm-kev" title="Added to CISA's Known Exploited Vulnerabilities catalog on ${l.kevAt}">CISA listed ${monYear(Date.parse(l.kevAt + 'T12:00:00Z'))}</span>` : '';
-  const pubTitle = l.pub ? `CVE published ${new Date(l.pub).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}` : 'No CVE — year of first public release';
+  const pubTitle = l.pub ? `CVE published ${new Date(l.pub).toLocaleDateString(LOC, { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}` : 'No CVE — year of first public release';
   if (sameYear) return `<span class="lm-year" title="${esc(pubTitle)}">${monYear(l.pub)}</span>${kev}`;
   return `<span class="lm-year" title="${esc(pubTitle)}">${l.year}</span>${l.pub ? `<span class="lm-kev">CVE from ${monYear(l.pub)}</span>` : ''}${kev}`;
 }
@@ -2227,7 +2316,10 @@ function updateStatus() {
 // ---------- boot ----------
 (async () => {
   try { D.config = await (await fetch('config.json')).json(); } catch {}
+  await loadLanguage();
   hideSections(D.config.hide);
+  const lf = $('#ui-lang-footer'); if (lf) { lf.innerHTML = Object.entries(UI_LANGS).map(([c, l]) => `<option value="${c}" ${uiLang === c ? 'selected' : ''}>${l}</option>`).join(''); lf.onchange = () => { settings.ui = lf.value; saveSettings(); location.reload(); }; }
+  $('#lang-btn')?.addEventListener('click', () => { openSettings(); setTimeout(() => { const s = $('#ui-lang'); s?.scrollIntoView({ block: 'center' }); s?.focus(); }, 50); });
   if ((D.config.hide || []).includes('wall')) $('#wall-link')?.remove();
   if (D.config.repoUrl) $('#repo-links').innerHTML = ` · <a href="${url(D.config.repoUrl)}" target="_blank" rel="noopener">Source code</a> · <a href="${url(D.config.repoUrl)}/issues/new" target="_blank" rel="noopener">Report a wrong tag or broken source</a>`;
   if (D.config.buttondownUser) { $('#newsletter').hidden = false; $('#nl-form').action = `https://buttondown.com/api/emails/embed-subscribe/${encodeURIComponent(D.config.buttondownUser)}`; }

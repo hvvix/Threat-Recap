@@ -1,0 +1,5 @@
+{
+"CVEs": ["الثغرات (CVE)", "CVEs", "CVE", "CVE", "CVEs", "CVE", "CVE 漏洞"],
+"IOCs": ["مؤشرات IOC", "IOCs", "IOC", "IOC", "IOCs", "IOC", "IOC 指标"],
+"APT": ["APT", "APT", "APT", "APT", "APT", "APT", "APT"]
+}
