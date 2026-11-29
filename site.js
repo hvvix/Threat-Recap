@@ -15,8 +15,7 @@ const day = t => new Date(t).toISOString().slice(0, 10);
 const regionNames = (() => { try { return new Intl.DisplayNames(['en'], { type: 'region' }); } catch { return null; } })();
 const country = c => { try { return c ? regionNames?.of(c) || c : ''; } catch { return c; } };
 
-function page({ title, desc, body, depth = 1, siteUrl = '', pathName = '' }) {
-  const up = '../'.repeat(depth);
+function page({ title, desc, body, depth = 1, siteUrl = '', pathName = '', up = '../'.repeat(depth) }) {
   const canonical = siteUrl ? `${siteUrl.replace(/\/$/, '')}/${pathName}` : '';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark"><title>${esc(title)} · Threat Recap</title><meta name="description" content="${esc(desc)}">
@@ -223,7 +222,16 @@ ${groups.map(([g, vs]) => `<tr><td><a href="${slug(g)}.html"><strong>${esc(g)}</
     const html = await fs.readFile(idx, 'utf8');
     await fs.writeFile(idx, html.replace(/(<meta property="og:image" content=")[^"]*(")/, `$1${base}og.png$2`).replace(/(<meta property="og:url" content=")[^"]*(")/, `$1${base}$2`).replace(/(<link rel="canonical" href=")[^"]*(")/, `$1${base}$2`)
       // Real headlines in the HTML for search engines and no-JS readers; app.js replaces #view when it starts.
-      .replace(/<!--prerender-->[\s\S]*?<!--\/prerender-->/, () => `<!--prerender-->${homeSnapshot(main, kevList, now)}<!--/prerender-->`));
+      .replace(/<!--prerender-->[\s\S]*?<!--\/prerender-->/, () => `<!--prerender-->${homeSnapshot(main, kevList, now)}<!--/prerender-->`)
+      // Structured data needs absolute addresses.
+      .replace(/"url":"\.\/"/, () => `"url":${JSON.stringify(base)}`).replace(/"target":"\.\/\?q=/, () => `"target":${JSON.stringify(base + '?q=').slice(0, -1)}`));
+
+    // Branded "page not found" (GitHub Pages serves 404.html for any missing address, at any depth,
+    // so links are absolute). Ended developing stories and quiet ransomware groups land here.
+    await write('404.html', page({ up: base, title: 'Page not found', desc: 'This page does not exist or has been removed.', body: `
+<div class="page-head"><div><h1>Page not found</h1><p>This page doesn't exist or has been removed. Developing stories and ransomware group pages are taken down once they go quiet.</p></div></div>
+<form action="${esc(base)}" method="get" role="search" style="margin:0 0 20px"><label class="sr" for="q404">Search Threat Recap</label><input id="q404" name="q" type="search" placeholder="Search news, CVEs, vendors, APT groups…" style="width:min(100%,520px);padding:10px 12px;font:inherit;border:1px solid var(--line-strong);border-radius:var(--radius);background:var(--bg);color:var(--text)"> <button type="submit" class="save">Search</button></form>
+<ul class="rel"><li><a href="${esc(base)}">Latest cybersecurity news</a></li><li><a href="${esc(base)}?tab=cves">Exploited CVEs</a></li><li><a href="${esc(base)}stories/">Developing stories</a></li><li><a href="${esc(base)}actors/">Threat actors</a></li><li><a href="${esc(base)}vendors/">Vendors</a></li><li><a href="${esc(base)}groups/">Ransomware groups</a></li></ul>` }).replace('<head>', '<head><meta name="robots" content="noindex">'));
   }
   return urls.length;
 }

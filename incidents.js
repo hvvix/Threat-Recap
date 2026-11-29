@@ -69,7 +69,7 @@ export function buildIncidents({ stories, kevList, poc, recent, now = Date.now()
     const prodFreq = prod ? news.filter(s => (s.tp || []).includes(prod[0])).length : 0;
     const start = Math.min(...byCve.map(s => s.d)) - 2 * DAY;
     const related = prod && prod[1] >= 2 && prodFreq <= 20
-      ? news.filter(s => byCve.includes(s) || (s.d >= start && (s.tp || []).includes(prod[0]) && (s.tg.includes('vuln') || s.tg.includes('zeroday')) && s.cv.length <= 3 && !s.cv.some(c => !set.has(c) && kevBy[c])))
+      ? news.filter(s => byCve.includes(s) || (s.d >= start && (s.tp || []).includes(prod[0]) && (s.tg.includes('vuln') || s.tg.includes('zeroday')) && s.cv.length <= 3 && !s.cv.some(c => !set.has(c))))
       : byCve;
     const lead = cves.map(c => ({ c, k: kevBy[c], m: related.filter(s => s.cv.includes(c)).length })).sort((a, b) => (b.k ? 1 : 0) - (a.k ? 1 : 0) || b.m - a.m)[0];
     const extra = [];
@@ -79,7 +79,11 @@ export function buildIncidents({ stories, kevList, poc, recent, now = Date.now()
       if (recentBy[c]?.p) extra.push({ d: recentBy[c].p, k: 'cve', t: `${c} published`, u: `https://nvd.nist.gov/vuln/detail/${c}` });
     }
     const k = lead?.k;
-    const title = k ? `${k.v} ${k.p}: ${k.n.replace(new RegExp(`^${k.v}\\s+(${k.p}\\s+)?`, 'i'), '').replace(/ Vulnerability$/i, '')}` : related.slice().sort((a, b) => b.r.length - a.r.length)[0]?.t;
+    // "WordPress" + "WordPress Core" reads as "WordPress Core", not "WordPress WordPress Core".
+    const name = k ? (k.p.toLowerCase().startsWith(k.v.toLowerCase()) ? k.p : `${k.v} ${k.p}`) : '';
+    // Without a KEV entry, take the headline from a story that names one of these CVEs, not from a
+    // same-product story pulled in above (that one may lead another CVE's story line).
+    const title = k ? `${name}: ${k.n.replace(new RegExp(`^${k.v}\\s+(${k.p}\\s+)?`, 'i'), '').replace(/ Vulnerability$/i, '')}` : byCve.slice().sort((a, b) => b.r.length - a.r.length)[0]?.t;
     const inc = make(`cve-${lead?.c || cves[0]}`.toLowerCase(), title, related, extra);
     if (inc) inc.cves = cves.sort();
   }
