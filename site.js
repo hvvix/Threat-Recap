@@ -45,6 +45,35 @@ ${items.slice(0, 60).map(i => `<item><title>${esc(i.title)}</title><link>${esc(i
 }
 const storyItem = s => ({ title: s.t, link: s.u, date: s.d, guid: s.id, desc: `${s.s}${s.r.length ? ` (+${s.r.length} more sources)` : ''}. ${s.x || ''}${s.ai ? ` Why it matters: ${s.ai}` : ''}`, cats: s.tg.map(t => TAG_LABELS[t] || t) });
 
+// The home page as plain HTML: the daily brief, the latest headlines and newly exploited CVEs.
+// Written into public/index.html at build time so crawlers see the news without running app.js.
+const clipText = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n).replace(/\s+\S*$/, '') + '…' : s; };
+function homeSnapshot(main, kevList, now) {
+  const since = now - DAY;
+  const last24 = main.filter(s => s.d > since);
+  const byCover = list => list.slice().sort((a, b) => b.r.length - a.r.length);
+  const zd = byCover(last24.filter(s => s.tg.includes('zeroday'))), br = byCover(last24.filter(s => s.tg.includes('breach')));
+  const top = byCover(last24)[0];
+  const weekAgo = day(now - 7 * DAY), kevWeek = kevList.filter(k => k.d >= weekAgo);
+  const kevDay = kevList.filter(k => Date.parse(k.d + 'T23:59:59Z') > since);
+  const pl = (n, one, many) => `<strong>${n}</strong> ${n === 1 ? one : many}`;
+  const a = s => `<a href="${esc(s.u)}" rel="noopener">${esc(s.t)}</a>`;
+  const brief = [
+    `<li>${pl(last24.length, 'story', 'stories')} in the last 24 hours.</li>`,
+    kevDay.length ? `<li>${pl(kevDay.length, 'newly exploited vulnerability', 'newly exploited vulnerabilities')} added to CISA KEV: ${kevDay.slice(0, 3).map(k => esc(`${k.id} (${k.v} ${k.p})`)).join(', ')}.</li>` : `<li>No new entries in CISA's exploited-vulnerabilities list.</li>`,
+    zd.length ? `<li>${pl(zd.length, 'zero-day / active-exploitation story', 'zero-day / active-exploitation stories')}, led by ${a(zd[0])}.</li>` : '',
+    br.length ? `<li>${pl(br.length, 'breach report', 'breach reports')}, including ${a(br[0])}.</li>` : '',
+    top ? `<li>Most covered (${top.r.length + 1} outlets): ${a(top)}.</li>` : '',
+  ].filter(Boolean).join('');
+  const news = main.slice(0, 40).map(s => `<li>${a(s)} <span class="muted">— ${esc(s.s)}${s.r.length ? ` +${s.r.length} sources` : ''}, ${day(s.d)}</span>${s.x ? `<br><span class="muted">${esc(clipText(s.x, 200))}</span>` : ''}</li>`).join('');
+  const kev = kevWeek.slice(0, 15).map(k => `<li><a href="https://nvd.nist.gov/vuln/detail/${esc(k.id)}" rel="noopener">${esc(k.id)}</a> — ${esc(`${k.v} ${k.p}: ${k.n}`)} <span class="muted">(added ${esc(k.d)}${k.rw ? ', used in ransomware' : ''})</span></li>`).join('');
+  return `<div class="page-head"><div><h1>Latest cybersecurity news</h1><p>Headlines, exploited CVEs, breaches and zero-days from 110+ sources. Updated ${fmt(now)}.</p></div></div>
+<h2>Daily brief</h2><ul class="rel">${brief}</ul>
+<h2>Latest headlines</h2><ul class="rel">${news}</ul>
+${kev ? `<h2>Newly exploited vulnerabilities (CISA KEV, last 7 days)</h2><ul class="rel">${kev}</ul>` : ''}
+<p class="muted">More: <a href="actors/">threat actors</a> · <a href="vendors/">vendors</a> · <a href="groups/">ransomware groups</a> · <a href="stories/">developing stories</a> · <a href="digest.html">this week's digest</a> · <a href="api.html">RSS &amp; data API</a></p>`;
+}
+
 export async function writeSite({ root, stories, kevList, info, ransomware, incidents = [], siteUrl = '' }) {
   const pub = path.join(root, 'public'); const now = Date.now();
   const base = siteUrl ? siteUrl.replace(/\/$/, '') + '/' : '';
@@ -192,7 +221,9 @@ ${groups.map(([g, vs]) => `<tr><td><a href="${slug(g)}.html"><strong>${esc(g)}</
     // absolute share-preview URLs in the main page
     const idx = path.join(pub, 'index.html');
     const html = await fs.readFile(idx, 'utf8');
-    await fs.writeFile(idx, html.replace(/(<meta property="og:image" content=")[^"]*(")/, `$1${base}og.png$2`).replace(/(<meta property="og:url" content=")[^"]*(")/, `$1${base}$2`).replace(/(<link rel="canonical" href=")[^"]*(")/, `$1${base}$2`));
+    await fs.writeFile(idx, html.replace(/(<meta property="og:image" content=")[^"]*(")/, `$1${base}og.png$2`).replace(/(<meta property="og:url" content=")[^"]*(")/, `$1${base}$2`).replace(/(<link rel="canonical" href=")[^"]*(")/, `$1${base}$2`)
+      // Real headlines in the HTML for search engines and no-JS readers; app.js replaces #view when it starts.
+      .replace(/<!--prerender-->[\s\S]*?<!--\/prerender-->/, () => `<!--prerender-->${homeSnapshot(main, kevList, now)}<!--/prerender-->`));
   }
   return urls.length;
 }
