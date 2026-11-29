@@ -590,7 +590,8 @@ function renderListTab(tabId, extraTop = '') {
   if (tabId === 'malware' && !state.q) {
     const counts = {}; for (const s of D.news.stories) if (s.d >= since) for (const m of s.mw || []) counts[m] = (counts[m] || 0) + 1;
     const ranked = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 20);
-    if (ranked.length) top = `<div class="panel"><h2>Malware families in the news</h2><div class="chips">${ranked.map(([m, n]) => `<button class="chip malware" data-q="malware:&quot;${esc(m)}&quot;">${esc(m)} <span class="muted">${n}</span></button>`).join('')}</div></div>`;
+    top = abuseFamiliesPanel();
+    if (ranked.length) top += `<div class="panel"><h2>Malware families in the news</h2><div class="chips">${ranked.map(([m, n]) => `<button class="chip malware" data-q="malware:&quot;${esc(m)}&quot;">${esc(m)} <span class="muted">${n}</span></button>`).join('')}</div></div>`;
   }
   if (tabId === 'breach') {
     const sub = state.sub.breach || 'stories';
@@ -599,6 +600,12 @@ function renderListTab(tabId, extraTop = '') {
     if (sub === 'hibp') { $('#view').innerHTML = top + hibpPanel(); return; }
   }
   if (tabId === 'mystack') top = stackPanel();
+  if (tabId === 'iocs') {
+    const A = abuseData(), sub = A ? state.sub.iocs || 'reports' : 'reports';
+    const tabsHtml = A ? `<div class="subtabs">${[['reports', 'From research reports'], ['threatfox', 'ThreatFox'], ['urlhaus', 'URLhaus'], ['bazaar', 'MalwareBazaar']].filter(([v]) => v === 'reports' || A[v]).map(([v, l]) => `<button data-sub-iocs="${v}" aria-pressed="${sub === v}">${l}</button>`).join('')}</div>` : '';
+    if (sub !== 'reports' && A?.[sub]) { $('#view').innerHTML = tabsHtml + abusePanel(sub, A); return; }
+    extraTop = tabsHtml + extraTop;
+  }
   if (tabId === 'iocs') top = `<div class="note">Indicators of compromise (hashes, IPs, domains, URLs) pulled from research reports. Defanged indicators are always taken; plain IPs and hashes only from write-ups that list IOCs. Always verify before blocking. <button class="linkish" id="ioc-export">Download all as CSV</button></div>`;
   const note = tabId === 'zeroday' ? `<div class="note">Stories mentioning zero-days or active exploitation, plus any story whose CVE was added to CISA's Known Exploited Vulnerabilities catalog in the last 3 weeks. See the <button class="linkish" data-tab-go="cves" data-sub="kev">KEV list</button> for the authoritative record, or <button class="linkish" data-tab-go="cves" data-sub="patch">Patch first</button> for priorities.</div>` :
     tabId === 'research' ? `<div class="note">Original research and threat-intel reports from vendor labs and independent researchers.</div>` : '';
@@ -621,6 +628,52 @@ function hibpPanel() {
   <details open><summary style="cursor:pointer">${list.length} breaches</summary><div class="table-wrap"><table><thead><tr><th>Added</th><th>Breach</th><th>Accounts</th><th>Data exposed</th><th>Breach date</th></tr></thead><tbody>
   ${list.map(b => `<tr><td class="nowrap" title="${esc(fmtFull(b.ad))}">${fmtAgo(b.ad)}</td><td><a href="https://haveibeenpwned.com/PwnedWebsites#${encodeURIComponent(b.n.replace(/\s/g, ''))}" target="_blank" rel="noopener"><strong>${esc(b.n)}</strong></a>${b.v ? '' : ' <span class="muted" title="Not verified by HIBP">(unverified)</span>'}<div class="clamp muted" style="font-size:13px">${esc(b.x)}</div></td><td class="num">${fmtN(b.c)}</td><td><div class="clamp">${esc(b.dc.join(', '))}</div></td><td class="nowrap">${esc(b.bd)}</td></tr>`).join('')}
   </tbody></table></div></details></div>`;
+}
+
+// ----- abuse.ch live feeds (ThreatFox, URLhaus, MalwareBazaar) -----
+// Loaded on first use; the IOCs and Malware views re-render once it arrives. Missing file = feeds off.
+let abuseAsked = false;
+function abuseData() {
+  if (!abuseAsked) { abuseAsked = true; lazy('abusech', 'abusech.json').then(a => { if (a && ['iocs', 'malware'].includes(state.tab)) render(); }); }
+  return D.abusech || null;
+}
+// Malicious values are shown defanged (hxxp://bad[.]example/…) so they can't be clicked by accident.
+const defang = v => { const m = String(v).match(/^([a-z][a-z0-9+.-]*:\/\/)?([^/?#]*)(.*)$/i); if (!m) return String(v); return (m[1] || '').replace(/^ht(tps?)/i, 'hxx$1') + m[2].replace(/\./g, '[.]') + m[3]; };
+function abusePanel(sub, A) {
+  const F = A[sub], age = A.at?.[sub] ? fmtAgo(A.at[sub]) : '';
+  const chips = (list, q) => `<div class="chips">${list.map(([k, n]) => q ? `<button class="chip malware" data-q="malware:&quot;${esc(k)}&quot;" title="Search the news for ${esc(k)}">${esc(k)} <span class="muted">${n}</span></button>` : `<span class="chip">${esc(k)} <span class="muted">${n}</span></span>`).join('')}</div>`;
+  const tags = t => t.length ? `<div class="muted" style="font-size:12px">${t.map(esc).join(', ')}</div>` : '';
+  const note = `<div class="note">Live data from <a href="https://abuse.ch/" target="_blank" rel="noopener">abuse.ch</a>, updated ${age}. Indicators are shared by the community and can be wrong; verify before blocking. Values are shown <strong>defanged</strong> (hxxp, [.]) and are not links; the CSV has the original values. <button class="linkish" data-abuse-csv="${sub}">Download as CSV</button></div>`;
+  const fam = f => f ? `<button class="linkish" data-q="malware:&quot;${esc(f)}&quot;">${esc(f)}</button>` : '<span class="muted">unknown</span>';
+  if (sub === 'threatfox') return note + `<div class="panel"><h2>Most reported malware families</h2><p class="desc">${F.total} new IOCs in the last 24 hours. Click a family to find it in the news.</p>${chips(F.families, true)}<h3 style="margin-top:14px">Indicator types</h3>${chips(F.types)}</div>
+    <div class="table-wrap"><table><thead><tr><th>First seen</th><th>Indicator</th><th>Type</th><th>Malware</th><th>Threat</th><th class="num">Confidence</th></tr></thead><tbody>
+    ${F.rows.slice(0, 150).map(r => `<tr><td class="nowrap" title="${esc(fmtFull(r[5]))}">${fmtAgo(r[5])}</td><td><code style="word-break:break-all">${esc(defang(r[0]))}</code>${tags(r[6])}</td><td class="nowrap">${esc(r[1])}</td><td>${fam(r[3])}</td><td>${esc(r[2])}</td><td class="num nowrap">${r[4]}%${r[7] ? ` <a href="https://threatfox.abuse.ch/ioc/${encodeURIComponent(r[7])}/" target="_blank" rel="noopener" title="Details on ThreatFox">↗</a>` : ''}</td></tr>`).join('')}
+    </tbody></table></div>`;
+  if (sub === 'urlhaus') return note + `<div class="panel"><h2>Malware download links</h2><p class="desc">The ${F.total} newest URLs reported to URLhaus; <strong>${F.online}</strong> still online.</p>${chips(F.tags)}</div>
+    <div class="table-wrap"><table><thead><tr><th>Added</th><th>URL</th><th>Status</th><th>Threat</th><th></th></tr></thead><tbody>
+    ${F.rows.slice(0, 150).map(r => `<tr><td class="nowrap" title="${esc(fmtFull(r[3]))}">${fmtAgo(r[3])}</td><td><code style="word-break:break-all">${esc(defang(r[0]))}</code>${tags(r[4])}</td><td class="nowrap">${r[1] === 'online' ? '<span class="kev">online</span>' : `<span class="muted">${esc(r[1])}</span>`}</td><td>${esc(String(r[2]).replace(/_/g, ' '))}</td><td>${r[6] ? `<a href="${url(r[6])}" target="_blank" rel="noopener" title="Details on URLhaus">↗</a>` : ''}</td></tr>`).join('')}
+    </tbody></table></div>`;
+  return note + `<div class="panel"><h2>New malware samples</h2><p class="desc">The ${F.total} newest samples shared on MalwareBazaar. Click a family to find it in the news.</p>${chips(F.families, true)}<h3 style="margin-top:14px">File types</h3>${chips(F.types)}</div>
+    <div class="table-wrap"><table><thead><tr><th>First seen</th><th>SHA-256</th><th>File</th><th>Family</th><th></th></tr></thead><tbody>
+    ${F.rows.map(r => `<tr><td class="nowrap" title="${esc(fmtFull(r[4]))}">${fmtAgo(r[4])}</td><td><code title="${esc(r[0])}">${esc(r[0].slice(0, 16))}…</code></td><td><div class="clamp">${esc(r[1])}</div><span class="muted" style="font-size:12px">${esc(r[2])}${r[6] ? ' · ' + esc(regionName(r[6])) : ''}</span>${tags(r[5])}</td><td>${fam(r[3])}</td><td><a href="https://bazaar.abuse.ch/sample/${encodeURIComponent(r[0])}/" target="_blank" rel="noopener" title="Details on MalwareBazaar">↗</a></td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+// Malware tab: the families most seen in ThreatFox IOCs and MalwareBazaar samples right now.
+function abuseFamiliesPanel() {
+  const A = abuseData(); if (!A) return '';
+  const m = {};
+  for (const [f, n] of A.threatfox?.families || []) m[f] = (m[f] || 0) + n;
+  for (const [f, n] of A.bazaar?.families || []) m[f] = (m[f] || 0) + n;
+  const ranked = Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 15);
+  if (!ranked.length) return '';
+  return `<div class="panel"><h2>Most active malware right now</h2><p class="desc">Families with the most new IOCs and samples on <a href="https://abuse.ch/" target="_blank" rel="noopener">abuse.ch</a> (ThreatFox and MalwareBazaar). ${A.threatfox ? '<button class="linkish" data-tab-go="iocs" data-sub="threatfox">See the indicators →</button>' : ''}</p><div class="chips">${ranked.map(([f, n]) => `<button class="chip malware" data-q="malware:&quot;${esc(f)}&quot;">${esc(f)} <span class="muted">${n}</span></button>`).join('')}</div></div>`;
+}
+function exportAbuseCsv(sub) {
+  const F = D.abusech?.[sub]; if (!F) return;
+  const head = { threatfox: ['indicator', 'type', 'threat', 'malware', 'confidence', 'first_seen', 'tags'], urlhaus: ['url', 'status', 'threat', 'added', 'tags', 'host', 'urlhaus_link'], bazaar: ['sha256', 'file_name', 'file_type', 'family', 'first_seen', 'tags', 'origin_country'] }[sub];
+  const when = { threatfox: 5, urlhaus: 3, bazaar: 4 }[sub];
+  const rows = [head, ...F.rows.map(r => head.map((_, i) => i === when ? new Date(r[i]).toISOString() : Array.isArray(r[i]) ? r[i].join(' ') : r[i] ?? ''))];
+  downloadFile(`threat-recap-${sub}-${new Date().toISOString().slice(0, 10)}.csv`, rows.map(r => r.map(x => `"${String(x).replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv');
 }
 
 function cvePanelInline(id) {
@@ -1896,7 +1949,7 @@ function hideSections(ids = []) {
 function setTab(t, sub) {
   if (!TAB[t]) t = 'latest';
   state.tab = t; state.shown = PAGE;
-  if (sub && t === 'cves') state.sub.cves = sub;
+  if (sub) state.sub[t] = sub;
   render(); window.scrollTo({ top: 0 });
   $(`.tab[data-tab="${t}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -1944,6 +1997,8 @@ document.addEventListener('click', e => {
   if (d.artag !== undefined) { state.arTag = d.artag; state.arShown = 100; return render(); }
   if (d.arMore !== undefined) { state.arShown = (state.arShown || 100) + 200; const y = scrollY; render(); scrollTo({ top: y }); return; }
   if (d.subBreach) { state.sub.breach = d.subBreach; return render(); }
+  if (d.abuseCsv) return exportAbuseCsv(d.abuseCsv);
+  if (d.subIocs) { state.sub.iocs = d.subIocs; return render(); }
   if (d.copy) { const io = D.iocs?.iocs?.[$('#drawer-root').dataset.iocs]; if (io) navigator.clipboard?.writeText(io[d.copy].join(String.fromCharCode(10))).then(() => toast(`Copied ${io[d.copy].length} values`), () => toast('Copy failed')); return; }
   if (d.openSettings !== undefined) { openSettings(); return; }
   if (el.id === 'settings-btn') { openSettings(); return; }

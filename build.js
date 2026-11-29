@@ -8,6 +8,7 @@
 //   SITE_URL=https://...     optional, absolute links for sitemap/share previews
 //   ANTHROPIC_API_KEY=...    optional, one-line AI "why it matters" notes (npm install first)
 //   CLOUDFLARE_API_TOKEN=... optional, Cloudflare Radar data for the Internet pulse section (radar.js)
+//   ABUSECH_AUTH_KEY=...     optional, ThreatFox / URLhaus / MalwareBazaar feeds for the IOCs section (abusech.js)
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -21,6 +22,7 @@ import { LANDMARKS } from './landmarks.js';
 import { writeSite } from './site.js';
 import { catRegex, PRODUCTS } from './topics.js';
 import { buildRadar } from './radar.js';
+import { buildAbuse } from './abusech.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(ROOT, 'public', 'data');
@@ -658,6 +660,7 @@ async function main() {
   try { supply = await fetchSupplyChain(); log(`Supply chain advisories: ${supply.length}`); } catch (e) { log('GitHub advisories failed:', e.message); }
   let radarOk = false;
   try { radarOk = await buildRadar({ root: ROOT, log }); } catch (e) { log('Internet pulse failed:', e.message); }
+  try { await buildAbuse({ root: ROOT, log }); } catch (e) { log('abuse.ch feeds failed:', e.message); }
 
   let plugins = [];
   // HIDE_SECTIONS=plugins (set by the GitHub workflow) turns the Tenable section off for that site.
