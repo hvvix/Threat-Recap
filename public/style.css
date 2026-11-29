@@ -833,3 +833,22 @@ main.wrap > h1, main.wrap .panel h1 { font: 700 34px/1.15 var(--serif); letter-s
 .widget .b-line { font-size: 13.5px; }
 /* Story text keeps its own direction (English headlines inside the Arabic interface, or translated ones). */
 .head h3, .sum, .ai-note, .rtitle, .b-top li, .pv-title, .pv-sum, .pv-outlets li, .more li, .widget li, .rel li, .hero-outlets, .inc-line, .clamp { unicode-bidi: plaintext; }
+
+/* Internet pulse: 28-day trend charts */
+.trend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px 28px; }
+.trend { margin: 0; }
+.trend figcaption { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.trend figcaption .muted { font-weight: 400; font-size: 12px; }
+.trend svg { display: block; width: 100%; height: 84px; overflow: visible; }
+.trend-line { fill: none; stroke: var(--accent); stroke-width: 2px; stroke-linejoin: round; stroke-linecap: round; }
+.trend-base { stroke: var(--line-strong); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.trend-hit { fill: transparent; cursor: crosshair; }
+.trend-hit:hover { fill: color-mix(in srgb, var(--text) 8%, transparent); }
+.trend-foot { font-size: 12px; margin-top: 4px; }
+
+/* CVE panel: exploitation timeline */
+.cve-tl { list-style: none; margin: 0 0 6px; padding: 0; border-inline-start: 2px solid var(--line-strong); }
+.cve-tl li { position: relative; display: grid; grid-template-columns: 96px 1fr; gap: 2px 12px; padding: 6px 0 6px 14px; font-size: 14px; }
+.cve-tl li::before { content: ""; position: absolute; inset-inline-start: -6px; top: 12px; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); border: 2px solid var(--accent); }
+.cve-tl .when { font: 500 12.5px var(--mono); color: var(--muted); padding-top: 1px; }
+.cve-tl .rel { grid-column: 2; font-size: 12.5px; }

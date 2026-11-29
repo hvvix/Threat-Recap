@@ -35,6 +35,13 @@ const topList = (res, key) => (res?.top_0 || []).map(x => [x[`${key}CountryAlpha
 const summary = res => Object.entries(res?.summary_0 || {}).map(([k, v]) => [nice(k), pct(v)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
 const asnName = info => { const m = {}; for (const a of info || []) m[a.asn] = [a.org_name, a.country_code]; return m; };
 
+// Tries each path in turn (Radar renames endpoints; older paths keep working for a while).
+async function first(token, paths, params) { let err; for (const p of paths) { try { return await get(token, p, params); } catch (e) { err = e; } } throw err; }
+// Share of one key in a summary, e.g. MALICIOUS from { MALICIOUS: '2.1', NOT_MALICIOUS: '97.9' }.
+const share = (res, re) => { const s = res?.summary_0 || {}; const k = Object.keys(s).find(k => re.test(k)); return k != null ? pct(s[k]) : null; };
+// Daily series as [[ms, value]], from { serie_0: { timestamps: [...], values: [...] } }.
+const series = res => { const s = res?.serie_0 || {}; return (s.timestamps || []).map((t, i) => [ms(t), Math.round(parseFloat(s.values?.[i]) * 1000) / 1000]).filter(x => x[0] && Number.isFinite(x[1])); };
+
 // Each part: [name, fetch + reshape]
 const PARTS = {
   outages: async t => (await get(t, '/annotations/outages', { dateRange: '14d', limit: 40 })).annotations.map(a => ({
@@ -49,6 +56,29 @@ const PARTS = {
   l3Target: async t => topList(await get(t, '/attacks/layer3/top/locations/target', { dateRange: '7d', limit: 10 }), 'target'),
   l3Vector: async t => summary(await get(t, '/attacks/layer3/summary/VECTOR', { dateRange: '7d', limitPerGroup: 8 })),
   l3Industry: async t => summary(await get(t, '/attacks/layer3/summary/INDUSTRY', { dateRange: '7d', limitPerGroup: 10 })),
+  // Email threats seen by Cloudflare Email Security: share malicious / spam / spoofed, and what kind of threat.
+  email: async t => {
+    const q = { dateRange: '7d' };
+    const [mal, spam, spoof, cat] = await Promise.allSettled([
+      first(t, ['/email/security/summary/malicious', '/email/security/summary/MALICIOUS'], q),
+      first(t, ['/email/security/summary/spam', '/email/security/summary/SPAM'], q),
+      first(t, ['/email/security/summary/spoof', '/email/security/summary/SPOOF'], q),
+      first(t, ['/email/security/summary/threat_category', '/email/security/summary/THREAT_CATEGORY'], q),
+    ]);
+    const v = r => r.status === 'fulfilled' ? r.value : null;
+    const out = { mal: share(v(mal), /^MALICIOUS$/i), spam: share(v(spam), /^SPAM$/i), spoof: share(v(spoof), /^SPOOF$/i), cats: v(cat) ? summary(v(cat)) : [] };
+    if (out.mal == null && out.spam == null && out.spoof == null && !out.cats.length) throw new Error((mal.reason || cat.reason)?.message || 'no email data');
+    return out;
+  },
+  // Login attempts (HTTP authentication requests) that used a password already leaked in a breach.
+  leaked: async t => {
+    const r = await first(t, ['/leaked_credential_checks/summary/COMPROMISED', '/leaked_credential_checks/summary/compromised'], { dateRange: '7d' });
+    const v = share(r, /^COMPROMISED$/i); if (v == null) throw new Error('no compromised share');
+    return { pct: v };
+  },
+  // 28-day trend of attack volume, each scaled to its own peak (0–1), daily.
+  l3Trend: async t => series(await first(t, ['/attacks/layer3/timeseries'], { dateRange: '28d', aggInterval: '1d', normalization: 'MIN0_MAX' })),
+  l7Trend: async t => series(await first(t, ['/attacks/layer7/timeseries'], { dateRange: '28d', aggInterval: '1d', normalization: 'MIN0_MAX' })),
   hijacks: async t => {
     const r = await get(t, '/bgp/hijacks/events', { dateRange: '7d', minConfidence: 8, sortBy: 'TIME', sortOrder: 'DESC', per_page: 25 });
     const n = asnName(r.asn_info);

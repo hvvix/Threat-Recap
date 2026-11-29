@@ -816,7 +816,7 @@ async function main() {
   await writeJSON(path.join(CACHE, 'feed-status.json'), { generated, sources: status.map(s => ({ n: s.n, ok: s.ok, err: s.err, fb: s.fb })) });
   try { const t = await writeArchive({ root: ROOT, items, recent, kevList, ransomwareYear: ransomware?.year, hibpAll, sources, clip }); log(`Archive: ${t.news} news items, ${t.cves} CVEs, ${t.rw} ransomware claims, ${t.kev} KEV, ${t.hibp} HIBP this year`); } catch (e) { log('Archive failed:', e.message); }
   await writeDigestPage({ stories: stories.filter(s => !s.so), kevList, info, epss, ransomware }); // after the archive: the monthly recap reads it
-  const pages = await writeSite({ root: ROOT, stories, kevList, info, ransomware, incidents, siteUrl: process.env.SITE_URL || '' });
+  const pages = await writeSite({ root: ROOT, stories, kevList, info, epss, poc, ransomware, incidents, siteUrl: process.env.SITE_URL || '' });
   log(`Static pages: ${pages}`);
   log(`Done in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 }

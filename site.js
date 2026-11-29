@@ -73,7 +73,32 @@ ${kev ? `<h2>Newly exploited vulnerabilities (CISA KEV, last 7 days)</h2><ul cla
 <p class="muted">More: <a href="actors/">threat actors</a> · <a href="vendors/">vendors</a> · <a href="groups/">ransomware groups</a> · <a href="stories/">developing stories</a> · <a href="digest.html">this week's digest</a> · <a href="api.html">RSS &amp; data API</a></p>`;
 }
 
-export async function writeSite({ root, stories, kevList, info, ransomware, incidents = [], siteUrl = '' }) {
+// "Patch first" for one vendor: its CVEs ranked by real-world risk, with the reasons shown.
+// Candidates: the vendor's KEV entries from the last year, plus critical CVEs in its news that have
+// public exploit code or a high chance of exploitation (EPSS), when the CVE's own product names this vendor
+// (a story about the vendor can mention other vendors' CVEs).
+function vendorPatchFirst({ re, list, kevList, info, epss, poc, now }) {
+  const mentions = {}; for (const s of list) for (const c of s.cv) mentions[c] = (mentions[c] || 0) + 1;
+  const cand = new Map();
+  for (const k of kevList) if (re.test(`${k.v} ${k.p}`) && now - Date.parse(k.d) < 365 * DAY) cand.set(k.id, { id: k.id, p: k.p, kev: k.d, rw: k.rw, due: k.due });
+  for (const c of Object.keys(mentions)) if (!cand.has(c) && re.test(info[c]?.vp || '') && (info[c]?.s ?? 0) >= 9 && (poc[c]?.n || (epss[c]?.[0] || 0) >= 0.1)) cand.set(c, { id: c, p: info[c]?.vp || '' });
+  const score = x => (x.kev ? 5 : 0) + (x.rw ? 4 : 0) + (x.kev && now - Date.parse(x.kev) < 30 * DAY ? 2 : 0) + (epss[x.id]?.[0] || 0) * 4 + (poc[x.id]?.n ? 2 : 0) + Math.min(3, mentions[x.id] || 0) + ((info[x.id]?.s ?? 0) >= 9 ? 1 : 0);
+  const rows = [...cand.values()].sort((a, b) => score(b) - score(a)).slice(0, 10);
+  if (!rows.length) return '';
+  const why = x => [
+    x.kev ? `<span class="kev">KEV</span> exploited, listed ${esc(x.kev)}` : '',
+    x.rw ? '<span class="sev CRITICAL">ransomware</span>' : '',
+    epss[x.id] ? `EPSS ${(epss[x.id][0] * 100).toFixed(epss[x.id][0] < 0.1 ? 1 : 0)}%` : '',
+    poc[x.id]?.n ? 'public exploit' : '',
+    mentions[x.id] ? `${mentions[x.id]} ${mentions[x.id] > 1 ? 'stories' : 'story'}` : '',
+  ].filter(Boolean).join(' · ');
+  return `<div class="panel"><h2>Patch first</h2><p class="desc">What to fix first in these products, ranked by real-world risk: confirmed exploitation, use by ransomware, the chance of exploitation (EPSS), public exploit code and news coverage.</p>
+<div class="table-wrap"><table><thead><tr><th>#</th><th>CVE</th><th>Product</th><th>Why</th><th>US federal deadline</th></tr></thead><tbody>
+${rows.map((x, i) => `<tr><td class="num"><b>${i + 1}</b></td><td class="nowrap"><a href="../#${x.id}" class="linkbtn">${x.id}</a>${info[x.id]?.s != null ? ` <span class="sev ${info[x.id].v}">${info[x.id].s}</span>` : ''}</td><td>${esc(x.p || '—')}</td><td>${why(x)}</td><td class="nowrap">${esc(x.due || '—')}</td></tr>`).join('')}
+</tbody></table></div></div>`;
+}
+
+export async function writeSite({ root, stories, kevList, info, epss = {}, poc = {}, ransomware, incidents = [], siteUrl = '' }) {
   const pub = path.join(root, 'public'); const now = Date.now();
   const base = siteUrl ? siteUrl.replace(/\/$/, '') + '/' : '';
   const urls = [''];
@@ -134,11 +159,13 @@ ${actorRows.map(({ a, n, last }) => `<tr><td><a href="${slug(a.name)}.html"><str
     const sl = slug(name), up = '../';
     vendorRows.push({ name, n: list.filter(s => !s.b).length, kev: kev.filter(k => now - Date.parse(k.d) < 90 * DAY).length, last: list[0]?.d });
     const cves = count(list.flatMap(s => s.cv)).slice(0, 20);
+    const patchFirst = vendorPatchFirst({ re, list, kevList, info, epss, poc, now });
     await write(`feeds/vendor-${sl}.xml`, rss({ title: `${name} security news · Threat Recap`, link: `${base}vendors/${sl}.html`, desc: `Security news, advisories and CVEs for ${name}`, items: list.map(storyItem) }));
     await write(`vendors/${sl}.html`, page({ siteUrl, pathName: `vendors/${sl}.html`, title: `${name} security news, vulnerabilities & exploited CVEs`, desc: `Latest ${name} vulnerabilities, actively exploited CVEs (CISA KEV), advisories and security news.`, body: `
 <p><a href="./">← All vendors</a></p>
 <div class="panel"><h1 style="margin:0 0 4px;font-size:26px">${esc(name)}</h1><p class="desc">Security news, advisories and exploited vulnerabilities.</p><div class="chips"><a class="chip" href="${up}?q=${encodeURIComponent(`vendor:"${name}"`)}">Search on Threat Recap</a>${rssLink(`feeds/vendor-${sl}.xml`, up)}</div></div>
 <div class="brief"><div class="tile"><div class="k">News stories · 30d</div><div class="v">${list.filter(s => !s.b).length}</div></div><div class="tile"><div class="k">Advisories · 30d</div><div class="v">${list.filter(s => s.b).length}</div></div><div class="tile"><div class="k">Added to KEV · 90d</div><div class="v">${kev.filter(k => now - Date.parse(k.d) < 90 * DAY).length}</div></div></div>
+${patchFirst}
 ${kev.length ? `<div class="panel"><h2>Actively exploited (CISA KEV)</h2><div class="table-wrap"><table><thead><tr><th>Added</th><th>CVE</th><th>Product</th><th>Vulnerability</th><th>Ransomware</th></tr></thead><tbody>${kev.map(k => `<tr><td class="nowrap">${k.d}</td><td><a href="${up}#${k.id}" class="linkbtn">${k.id}</a></td><td>${esc(k.p)}</td><td><div class="clamp">${esc(k.n)}</div></td><td>${k.rw ? '<span class="sev CRITICAL">Known</span>' : ''}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
 ${cves.length ? `<div class="panel"><h2>CVEs in the news</h2><div class="chips">${cves.map(([c]) => `<a class="chip cve" href="${up}#${c}">${c}${info[c]?.s != null ? ` <span class="sev ${info[c].v}">${info[c].s}</span>` : ''}</a>`).join('')}</div></div>` : ''}
 <div class="panel"><h2>Timeline (last 30 days)</h2>${list.length ? `<ul class="rel">${list.slice(0, 150).map(storyLi).join('')}</ul>` : '<p class="muted">No stories in the last 30 days.</p>'}</div>` }));

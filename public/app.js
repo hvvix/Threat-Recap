@@ -928,6 +928,23 @@ function patchFirst() {
 }
 
 // ----- CVE drawer -----
+// From disclosure to exploitation: the dated milestones we know for one CVE, with days since publication.
+function cveTimeline(id, pub, kd, p, related) {
+  const ev = [];
+  if (pub) ev.push([pub, 'CVE published', '']);
+  const news = related.slice().sort((a, b) => a.d - b.d);
+  if (news[0]) ev.push([news[0].d, 'First in the news', news[0].s]);
+  const ex = news.find(s => s.tg.includes('zeroday') || /\b(exploit(ed|ation)|in the wild|attacks?|attackers)\b/i.test(s.t));
+  if (ex) ev.push([ex.d, 'Exploitation reported', ex.s]);
+  if (p?.first) ev.push([p.first, 'First public exploit on GitHub', '']);
+  if (kd) ev.push([Date.parse(kd + 'T12:00:00Z'), 'Added to CISA KEV', '']);
+  if (ev.length < 2) return '';
+  // Calendar days in the reader's time zone; on the same day, publication comes first.
+  const dayOf = t => { const d = new Date(t); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()); };
+  ev.sort((a, b) => dayOf(a[0]) - dayOf(b[0]) || (b[1] === 'CVE published') - (a[1] === 'CVE published') || a[0] - b[0]);
+  const rel = t => { if (!pub) return ''; const n = Math.round((dayOf(t) - dayOf(pub)) / DAY); return n === 0 ? 'same day' : n > 0 ? `${n} day${n > 1 ? 's' : ''} after publication` : `${-n} day${n < -1 ? 's' : ''} before publication`; };
+  return `<h3>Timeline</h3><ol class="cve-tl">${ev.map(([t, what, who]) => `<li><span class="when">${esc(fmtDate(t))}</span><span class="what">${what}${who ? ` <span class="muted">· ${esc(who)}</span>` : ''}</span>${pub && what !== 'CVE published' ? `<span class="rel muted">${rel(t)}</span>` : ''}</li>`).join('')}</ol>`;
+}
 function openCve(id) {
   id = id.toUpperCase();
   if (D.partial) { D.rest.then(() => openCve(id)); return; }      // details (description, fix, exploits) are in the full file
@@ -952,6 +969,7 @@ function openCve(id) {
       ${k ? `<dt>Affects</dt><dd>${esc(k.v)} · ${esc(k.p)}</dd>` : i.vp ? `<dt>Affects</dt><dd>${esc(i.vp)}</dd>` : ''}
       ${r.cwe ? `<dt>Weakness</dt><dd><a href="https://cwe.mitre.org/data/definitions/${r.cwe.replace('CWE-', '')}.html" target="_blank" rel="noopener">${esc(r.cwe)}</a></dd>` : ''}
     </dl>
+    ${cveTimeline(id, r.p || i.p, kd, p, related)}
     <div class="links">
       <a href="https://nvd.nist.gov/vuln/detail/${id}" target="_blank" rel="noopener">NVD</a>
       <a href="https://www.cve.org/CVERecord?id=${id}" target="_blank" rel="noopener">CVE.org</a>
@@ -1085,6 +1103,25 @@ function pbars(rows, what) {
 const pCountry = rows => (rows || []).map(([cc, name, v]) => ({ h: `${flag(cc)} ${esc(name || regionName(cc))}`, t: name || regionName(cc), v }));
 const pSummary = rows => (rows || []).map(([k, v]) => ({ h: esc(k), t: k, v }));
 const asLabel = ([asn, name, cc] = []) => asn ? `${cc ? flag(cc) + ' ' : ''}${esc(name || 'Unknown network')} <span class="muted">AS${esc(asn)}</span>` : '<span class="muted">—</span>';
+// 28-day trend, one series scaled to its own peak (Radar MIN0_MAX). Thin 2px line, faint baseline,
+// a hover tooltip per day, and a text summary for screen readers.
+function trendChart(pts, label) {
+  if (!pts || pts.length < 7) return '';
+  const W = 320, H = 84, P = 4, n = pts.length;
+  const x = i => P + (i / (n - 1)) * (W - 2 * P), y = v => H - P - v * (H - 2 * P - 6);
+  const d = pts.map(([, v], i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(' ');
+  const peak = pts.reduce((a, b) => (b[1] > a[1] ? b : a)), last = pts[n - 1];
+  const fmtD = t => new Date(t).toLocaleDateString(LOC, { month: 'short', day: 'numeric' });
+  const lvl = v => `${Math.round(v * 100)}% of the 28-day peak`;
+  const slot = (W - 2 * P) / (n - 1);
+  return `<figure class="trend"><figcaption><span>${esc(label)}</span><span class="muted">${esc(fmtD(pts[0][0]))} – ${esc(fmtD(last[0]))}</span></figcaption>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(`${label}: peak on ${fmtD(peak[0])}; latest day at ${lvl(last[1])}.`)}">
+      <line x1="${P}" x2="${W - P}" y1="${H - P}" y2="${H - P}" class="trend-base"/>
+      <path d="${d}" class="trend-line" vector-effect="non-scaling-stroke"/>
+      ${pts.map(([t, v], i) => `<rect x="${(x(i) - slot / 2).toFixed(1)}" y="0" width="${slot.toFixed(1)}" height="${H}" class="trend-hit" data-tip="${esc(`${fmtD(t)}: ${lvl(v)}`)}"></rect>`).join('')}
+    </svg>
+    <div class="trend-foot muted">Peak ${esc(fmtD(peak[0]))} · latest day at ${Math.round(last[1] * 100)}% of peak</div></figure>`;
+}
 const pWhen = t => t ? `<span title="${esc(fmtFull(t))}">${fmtAgo(t)}</span>` : '—';
 function renderPulse() {
   if (D.radar === undefined) { $('#view').innerHTML = '<div class="empty">Loading Internet pulse…</div>'; lazy('radar', 'radar.json').then(() => { if (state.tab === 'pulse') render(); }); return; }
@@ -1098,6 +1135,8 @@ function renderPulse() {
     ${R.outages ? `<div class="tile"><div class="k">Internet outages</div><div class="v">${out.length}</div><div class="s">last 14 days${ongoing.length ? ` · ${ongoing.length} ongoing` : ''}</div></div>` : ''}
     ${R.l7Target?.[0] ? `<div class="tile"><div class="k">Most attacked</div><div class="v" style="font-size:26px">${flag(R.l7Target[0][0])} ${esc(R.l7Target[0][1])}</div><div class="s">${R.l7Target[0][2]}% of web attacks, 7 days</div></div>` : ''}
     ${R.l3Vector?.[0] ? `<div class="tile"><div class="k">Top DDoS method</div><div class="v" style="font-size:26px">${esc(R.l3Vector[0][0])}</div><div class="s">${R.l3Vector[0][1]}% of network attacks</div></div>` : ''}
+    ${R.email?.mal != null ? `<div class="tile"><div class="k">Malicious email</div><div class="v">${R.email.mal}%</div><div class="s">of email Cloudflare scanned, 7 days</div></div>` : ''}
+    ${R.leaked ? `<div class="tile"><div class="k">Logins with leaked passwords</div><div class="v">${R.leaked.pct}%</div><div class="s">of login attempts, 7 days</div></div>` : ''}
     ${R.hijacks ? `<div class="tile"><div class="k">BGP hijacks</div><div class="v">${hj.total}</div><div class="s">high confidence, 7 days</div></div>` : ''}
     ${R.leaks ? `<div class="tile"><div class="k">Route leaks</div><div class="v">${lk.total}</div><div class="s">last 7 days</div></div>` : ''}
   </div>`;
@@ -1109,6 +1148,17 @@ function renderPulse() {
       <td>${esc(o.cause || '—')}${o.type ? `<div class="muted" style="font-size:12.5px">${esc(o.type)}</div>` : ''}</td>
       <td>${esc(o.desc || o.scope || '')}${o.link ? ` <a href="${url(o.link)}" target="_blank" rel="noopener">Source ↗</a>` : ''}</td></tr>`).join('')}
     </tbody></table></div>` : '<p class="muted">No confirmed outages in the last 14 days.</p>'}</div>` : '';
+  const trend = (R.l3Trend?.length || R.l7Trend?.length) ? `<div class="panel"><h2>Attack trend, last 28 days</h2>
+    <p class="desc">Daily attack volume, each line scaled to its own busiest day, so the shape shows whether attacks are rising or falling. Hover a day for its level.</p>
+    <div class="trend-grid">${trendChart(R.l3Trend, 'Network-layer DDoS (layer 3/4)')}${trendChart(R.l7Trend, 'Web attacks (layer 7)')}</div></div>` : '';
+  const em = R.email;
+  const emRows = em ? [['Malicious', em.mal], ['Spam', em.spam], ['Spoofed sender', em.spoof]].filter(([, v]) => v != null).map(([k, v]) => ({ h: esc(k), t: k, v })) : [];
+  const email = em ? `<div class="panel"><div class="panel-head"><h2>Email threats</h2><a href="${RADAR}/email-security" target="_blank" rel="noopener">Email security on Radar ↗</a></div>
+    <p class="desc">Email processed by Cloudflare's email security in the last 7 days: how much was malicious, spam or spoofed, and what kind of threat the malicious mail carried.</p>
+    ${emRows.length ? pbars(emRows, 'email') : ''}
+    ${em.cats?.length ? `<h3 style="margin-top:16px">Threat types</h3>${pbars(pSummary(em.cats.slice(0, 8)), 'malicious email')}` : ''}</div>` : '';
+  const leaked = R.leaked ? `<div class="panel"><h2>Logins with leaked passwords</h2>
+    <p class="desc"><strong>${R.leaked.pct}%</strong> of login attempts on sites behind Cloudflare in the last 7 days used a username and password that had already leaked in a breach. Most come from bots replaying stolen lists (credential stuffing). Turn on multi-factor sign-in and check your own accounts on <a href="https://haveibeenpwned.com/" target="_blank" rel="noopener">Have I Been Pwned</a>.</p></div>` : '';
   const panels = [
     R.l7Target?.length && `<div class="panel"><h2>Most attacked countries</h2><p class="desc">Where web (layer 7) attacks were aimed, last 7 days.</p>${pbars(pCountry(R.l7Target), 'web attack traffic')}</div>`,
     R.l7Origin?.length && `<div class="panel"><h2>Where web attacks come from</h2><p class="desc">Source of attack traffic by country, last 7 days. Attackers route through other countries, so this is where the traffic left from.</p>${pbars(pCountry(R.l7Origin), 'web attack traffic')}</div>`,
@@ -1133,7 +1183,7 @@ function renderPulse() {
     <p class="desc">Cloudflare's briefings on critical vulnerabilities: what is known about exploitation, what to do now, and attack attempts seen on Cloudflare's network.</p>
     ${zw.length ? storyList(zw, [], { groupByDay: false }) : '<p class="muted">No recent briefings yet.</p>'}</div>`;
   $('#view').innerHTML = `<div class="note">From <a href="${RADAR}" target="_blank" rel="noopener">Cloudflare Radar</a>, updated ${fmtAgo(R.generated)}. Attack figures are shares of the attack traffic Cloudflare sees on its own network, not totals for the whole Internet.</div>
-  ${tiles}${outages}${panels.length ? `<div class="grid-2">${panels.join('')}</div>` : ''}${hijacks}${leaks}${zero}`;
+  ${tiles}${outages}${trend}${email || leaked ? `<div class="grid-2">${email}${leaked}</div>` : ''}${panels.length ? `<div class="grid-2">${panels.join('')}</div>` : ''}${hijacks}${leaks}${zero}`;
 }
 // The section only shows when the build produced a Radar snapshot (needs the CLOUDFLARE_API_TOKEN secret).
 function checkPulse() {
