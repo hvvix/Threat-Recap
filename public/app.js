@@ -1105,6 +1105,8 @@ const pSummary = rows => (rows || []).map(([k, v]) => ({ h: esc(k), t: k, v }));
 const asLabel = ([asn, name, cc] = []) => asn ? `${cc ? flag(cc) + ' ' : ''}${esc(name || 'Unknown network')} <span class="muted">AS${esc(asn)}</span>` : '<span class="muted">—</span>';
 // 28-day trend, one series scaled to its own peak (Radar MIN0_MAX). Thin 2px line, faint baseline,
 // a hover tooltip per day, and a text summary for screen readers.
+// Radar's joined-up labels (IPReputation, BrandImpersonation) as words: "IP reputation", "Brand impersonation".
+const radarLabel = k => String(k).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').split(' ').map((w, i) => i && !/^[A-Z]{2,}$/.test(w) ? w.toLowerCase() : w).join(' ');
 function trendChart(pts, label) {
   if (!pts || pts.length < 7) return '';
   const W = 320, H = 84, P = 4, n = pts.length;
@@ -1156,7 +1158,7 @@ function renderPulse() {
   const email = em ? `<div class="panel"><div class="panel-head"><h2>Email threats</h2><a href="${RADAR}/email-security" target="_blank" rel="noopener">Email security on Radar ↗</a></div>
     <p class="desc">Email processed by Cloudflare's email security in the last 7 days: how much was malicious, spam or spoofed, and what kind of threat the malicious mail carried.</p>
     ${emRows.length ? pbars(emRows, 'email') : ''}
-    ${em.cats?.length ? `<h3 style="margin-top:16px">Threat types</h3>${pbars(pSummary(em.cats.slice(0, 8)), 'malicious email')}` : ''}</div>` : '';
+    ${em.cats?.length ? `<h3 style="margin-top:16px">Threat types</h3><p class="desc">One email can carry several, so these add up to more than 100%.</p>${pbars(pSummary(em.cats.slice(0, 8).map(([k, v]) => [radarLabel(k), v])), 'malicious email')}` : ''}</div>` : '';
   const leaked = R.leaked ? `<div class="panel"><h2>Logins with leaked passwords</h2>
     <p class="desc"><strong>${R.leaked.pct}%</strong> of login attempts on sites behind Cloudflare in the last 7 days used a username and password that had already leaked in a breach. Most come from bots replaying stolen lists (credential stuffing). Turn on multi-factor sign-in and check your own accounts on <a href="https://haveibeenpwned.com/" target="_blank" rel="noopener">Have I Been Pwned</a>.</p></div>` : '';
   const panels = [

@@ -1,0 +1,11 @@
+{
+"One email can carry several, so these add up to more than 100%.": ["قد تحمل الرسالة الواحدة عدة أنواع، لذا يتجاوز مجموعها 100%.", "Eine E-Mail kann mehrere enthalten, daher ergibt die Summe mehr als 100 %.", "Un correo puede llevar varias, así que suman más del 100 %.", "Un e-mail peut en contenir plusieurs : le total dépasse donc 100 %.", "Um e-mail pode ter várias, por isso a soma passa dos 100%.", "Одно письмо может содержать несколько угроз, поэтому сумма больше 100%.", "一封邮件可能包含多种威胁，因此总和超过 100%。"],
+"Link": ["رابط", "Link", "Enlace", "Lien", "Link", "Ссылка", "链接"],
+"IP reputation": ["سمعة عنوان IP", "IP-Reputation", "Reputación de IP", "Réputation IP", "Reputação de IP", "Репутация IP", "IP 信誉"],
+"Scam": ["احتيال", "Betrug", "Estafa", "Arnaque", "Burla", "Мошенничество", "诈骗"],
+"Domain reputation": ["سمعة النطاق", "Domain-Reputation", "Reputación del dominio", "Réputation du domaine", "Reputação do domínio", "Репутация домена", "域名信誉"],
+"Identity deception": ["انتحال الهوية", "Identitätstäuschung", "Suplantación de identidad", "Usurpation d’identité", "Falsificação de identidade", "Подмена личности", "身份欺骗"],
+"Brand impersonation": ["انتحال علامة تجارية", "Markenimitation", "Suplantación de marca", "Usurpation de marque", "Falsificação de marca", "Подделка бренда", "品牌冒充"],
+"Credential harvester": ["سارق بيانات الدخول", "Zugangsdaten-Abgriff", "Robo de credenciales", "Vol d’identifiants", "Roubo de credenciais", "Кража учётных данных", "凭据窃取"],
+"Attachment": ["مرفق", "Anhang", "Adjunto", "Pièce jointe", "Anexo", "Вложение", "附件"]
+}
