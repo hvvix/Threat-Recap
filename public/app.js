@@ -170,7 +170,7 @@ let srcIcon = {}, catLabel = {}, recentById = new Map(), kevById = new Map();
 const haystack = s => {
   let h = hay.get(s.id);
   if (!h) {
-    h = [s.t, s.x, s.s, s.ai || '', ...s.r.map(r => r[0] + ' ' + r[1]), ...s.cv, ...s.ac, ...s.ve, ...s.at, ...(s.mw || []), ...(s.tp || []), ...s.tg.map(t => TAG_LABELS[t] || t)].join(' \u0001 ').toLowerCase();
+    h = [s.t, s.x, s.s, s.au || '', s.ai || '', ...s.r.map(r => r[0] + ' ' + r[1] + ' ' + (r[4] || '')), ...s.cv, ...s.ac, ...s.ve, ...s.at, ...(s.mw || []), ...(s.tp || []), ...s.tg.map(t => TAG_LABELS[t] || t)].join(' \u0001 ').toLowerCase();
     hay.set(s.id, h);
   }
   return h;
@@ -184,13 +184,13 @@ function storyTopics(s) { return [...(s.tp || []), ...vendorParts(s.ve), ...s.ve
 
 // ---------- search ----------
 // Free text (all words must match), "exact phrases", #hashtags and field filters:
-// cve:, actor:, vendor:, malware:, source:, tag:, cat:, attack:   e.g.  vendor:cisco #zeroday cat:exp
+// cve:, actor:, vendor:, malware:, source:, author:, tag:, cat:, attack:   e.g.  vendor:cisco #zeroday cat:exp
 function parseQuery(q) {
   const terms = [];
   const re = /(\w+):"([^"]+)"|(\w+):(\S+)|#(\S+)|"([^"]+)"|(\S+)/g; let m;
   while ((m = re.exec(q))) {
     if (m[1]) terms.push({ f: m[1].toLowerCase(), v: m[2].toLowerCase() });
-    else if (m[3] && ['cve', 'actor', 'vendor', 'source', 'tag', 'attack', 'src', 'malware', 'cat', 'topic'].includes(m[3].toLowerCase())) terms.push({ f: m[3].toLowerCase(), v: m[4].toLowerCase() });
+    else if (m[3] && ['cve', 'actor', 'vendor', 'source', 'author', 'tag', 'attack', 'src', 'malware', 'cat', 'topic'].includes(m[3].toLowerCase())) terms.push({ f: m[3].toLowerCase(), v: m[4].toLowerCase() });
     else if (m[5]) terms.push({ f: 'topic', v: m[5].toLowerCase() });
     else terms.push({ v: (m[6] || m[3] && `${m[3]}:${m[4]}` || m[7]).toLowerCase() });
   }
@@ -204,6 +204,7 @@ function matches(s, terms) {
     if (f === 'actor' && !inList(s.ac)) return false;
     if (f === 'vendor' && !inList(s.ve)) return false;
     if ((f === 'source' || f === 'src') && !inList([s.s, ...s.r.map(r => r[0])])) return false;
+    if (f === 'author' && !inList([s.au, ...s.r.map(r => r[4])].filter(Boolean))) return false;
     if (f === 'attack' && !inList(s.at)) return false;
     if (f === 'malware' && !inList(s.mw || [])) return false;
     if (f === 'cat' && !(s.ct || []).includes(v)) return false;
@@ -293,6 +294,7 @@ function initials(name) {
 const catBadges = s => (s.ct || []).map(c => `<button class="cat cat-${c}" data-q="cat:${c}" title="${esc(catLabel[c] || c)} — show all">${c}</button>`).join('');
 const ACCENT_ORDER = ['zeroday', 'breach', 'ransomware', 'apt', 'supply', 'malware'];
 const showImages = () => settings.images !== false;
+const authorLink = a => a ? `<span class="au">by <button data-q="author:&quot;${esc(a)}&quot;" data-close title="More articles by ${esc(a)}">${esc(a)}</button></span>` : '';
 function storyCard(s, terms, { hero = false } = {}) {
   const upd = updatesFor(s);
   const tags = TAG_ORDER.filter(t => s.tg.includes(t) && !(t === 'vuln' && s.cv.length));
@@ -311,18 +313,18 @@ function storyCard(s, terms, { hero = false } = {}) {
   const mine = !s.so && isMine(s);
   const acc = ACCENT_ORDER.find(t => s.tg.includes(t));
   const isSv = isSaved(s);
-  const thumb = showImages() && s.im ? `<a class="thumb" href="${url(s.u)}" target="_blank" rel="noopener" data-open tabindex="-1" aria-hidden="true"><img src="${url(s.im)}" alt="" loading="lazy" referrerpolicy="no-referrer" decoding="async"></a>` : '';
+  const thumb = showImages() && s.im ? `<a class="thumb" href="${url(s.u)}" target="_blank" rel="noopener" data-open data-preview tabindex="-1" aria-hidden="true"><img src="${url(s.im)}" alt="" loading="lazy" referrerpolicy="no-referrer" decoding="async"></a>` : '';
   const cls = ['story', readSet.has(s.id) && 'read', mine && 'mine', acc && `acc-${acc}`, hero && 'hero-story', thumb && 'has-thumb'].filter(Boolean).join(' ');
   return `<article class="${cls}" data-id="${esc(s.id)}"><div class="sc">
   ${hero ? `<div class="hero-label">${icon('flame')} Top story · ${n + 1} outlets</div>` : ''}
-  <div class="meta">${avatar(s.s)}<span class="src"><button data-q="source:&quot;${esc(s.s)}&quot;" title="More from ${esc(s.s)}">${esc(s.s)}</button></span>
+  <div class="meta">${avatar(s.s)}<span class="src"><button data-q="source:&quot;${esc(s.s)}&quot;" title="More from ${esc(s.s)}">${esc(s.s)}</button></span>${authorLink(s.au)}
     <span aria-hidden="true">·</span><time datetime="${new Date(s.d).toISOString()}" title="Published ${esc(fmtFull(s.d))}">${fmtAgo(s.d)}</time>
     <span aria-hidden="true">·</span><span>${esc(fmtShort(s.d))}</span>
     ${n && !hero ? `<span class="badge-src" title="Covered by ${n + 1} outlets">${n + 1} sources</span>` : ''}
     ${upd ? `<button class="badge-update" data-ack="${esc(s.id)}" title="Click to mark as seen">${esc(upd.text)}</button>` : ''}
     ${mine ? '<span class="badge-mine" title="Matches your stack (Settings)">Your stack</span>' : ''}
   </div>
-  <div class="head"><h3><a href="${url(s.u)}" target="_blank" rel="noopener" data-open>${highlight(s.t, terms)}</a> <span class="cats">${catBadges(s)}</span></h3>
+  <div class="head"><h3><a href="${url(s.u)}" target="_blank" rel="noopener" data-open data-preview>${highlight(s.t, terms)}</a> <span class="cats">${catBadges(s)}</span></h3>
     <div class="card-actions"><button class="save" data-save aria-pressed="${isSv}" title="${isSv ? 'Remove from saved' : 'Save for later'} (s)">${icon('bookmark')}<span class="lbl">${isSv ? 'Saved' : 'Save'}</span></button><button class="hide-btn" data-hide aria-haspopup="menu" title="Hide this story, its source or a topic" aria-label="Hide options">${icon('eyeoff')}</button></div></div>
   ${s.x && !s.so ? `<p class="sum">${highlight(s.x, terms)}</p>` : ''}
   ${s.ai ? `<p class="ai-note" title="AI-generated from the headline and summary; check the article"><span>Why it matters</span> ${esc(s.ai)}</p>` : ''}
@@ -339,7 +341,7 @@ function storyRow(s, terms) {
   const acc = ACCENT_ORDER.find(t => s.tg.includes(t));
   return `<article class="story row${readSet.has(s.id) ? ' read' : ''}${!s.so && isMine(s) ? ' mine' : ''}${acc ? ` acc-${acc}` : ''}" data-id="${esc(s.id)}">
     ${avatar(s.s)}<span class="rsrc" title="${esc(s.s)}">${esc(s.s)}</span>
-    <span class="rtitle"><a href="${url(s.u)}" target="_blank" rel="noopener" data-open title="${esc(s.x || s.t)}">${highlight(s.t, terms)}</a>${n ? ` <span class="badge-src" title="Covered by ${n + 1} outlets">${n + 1}</span>` : ''} <span class="cats">${catBadges(s)}</span>${s.cv.slice(0, 2).map(cveChip).join('')}</span>
+    <span class="rtitle"><a href="${url(s.u)}" target="_blank" rel="noopener" data-open data-preview title="${esc(s.x || s.t)}">${highlight(s.t, terms)}</a>${n ? ` <span class="badge-src" title="Covered by ${n + 1} outlets">${n + 1}</span>` : ''} <span class="cats">${catBadges(s)}</span>${s.cv.slice(0, 2).map(cveChip).join('')}</span>
     <time class="rtime" datetime="${new Date(s.d).toISOString()}" title="${esc(fmtFull(s.d))}">${fmtAgo(s.d)}</time>
     <button class="save icon-only" data-save aria-pressed="${isSv}" title="${isSv ? 'Remove from saved' : 'Save for later'} (s)">${icon('bookmark')}<span class="lbl sr">${isSv ? 'Saved' : 'Save'}</span></button>
   </article>`;
@@ -873,6 +875,7 @@ async function fillCvePlugins(id) {
 function closeDrawer() {
   if (!$('#drawer-root').innerHTML) return;
   $('#drawer-root').innerHTML = '';
+  if ($('#drawer-root').dataset.story) { delete $('#drawer-root').dataset.story; setStoryParam(''); }
   lastFocus?.focus?.();
   if (/^#CVE-/i.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
 }
@@ -1157,6 +1160,46 @@ function renderSources() {
       ${rows.map(s => `<tr><td class="nowrap"><span class="srcname">${avatar(s.n)}<a href="${url(s.site)}" target="_blank" rel="noopener">${esc(s.n)}</a>${s.via ? ` <span class="muted" style="font-size:12px">via ${/ifin/.test(s.via) ? 'ifin' : esc(s.via)}</span>` : ''}</span></td>${c === 'tool' ? '' : `<td class="num">${day[s.n] ? `<button class="linkish" data-q="source:&quot;${esc(s.n)}&quot;" data-tab-go="latest"><b>${day[s.n]}</b></button>` : '<span class="muted">0</span>'}</td><td class="nowrap">${s.latest ? `<span title="${esc(fmtFull(s.latest))}">${fmtAgo(s.latest)}</span>` : '<span class="muted">—</span>'}</td><td class="nowrap">${s.feed ? `<a href="${url(s.feed)}" target="_blank" rel="noopener">RSS</a> · ` : ''}<button class="linkish" data-q="source:&quot;${esc(s.n)}&quot;" data-tab-go="latest">Stories</button></td>`}</tr>`).join('')}
       </tbody></table></div></div>`;
     }).join('');
+}
+
+// ----- Story preview: a headline click opens this panel; the original article is one click away -----
+// Ctrl/⌘/Shift/middle-click on a headline still opens the original directly.
+let longSums = null;
+const storyLink = id => `${(D.config.siteUrl || location.origin + location.pathname).replace(/[?#].*$/, '')}?story=${encodeURIComponent(id)}`;
+function setStoryParam(id) { const u = new URL(location.href); id ? u.searchParams.set('story', id) : u.searchParams.delete('story'); history.replaceState(null, '', u); }
+async function openStory(id) {
+  const s = id && byId.get(id);
+  if (!s) { if (id && D.partial) D.rest.then(() => { if (byId.get(id)) openStory(id); }); return; }
+  markRead(id); $$(`.story[data-id="${CSS.escape(id)}"]`).forEach(c => c.classList.add('read'));
+  openDrawer(storyPreview(s));
+  $('#drawer-root').dataset.story = id; setStoryParam(id);
+  translateVisible();
+  longSums ||= getJSON('summaries-7d.json').then(j => j.s || {}).catch(() => ({}));
+  const long = (await longSums)[id];
+  if (long && $('#drawer-root').dataset.story === id) { const p = $('#pv-sum'); if (p) p.textContent = long; }
+}
+function storyPreview(s) {
+  const n = s.r.length, isSv = isSaved(s);
+  const tags = TAG_ORDER.filter(t => s.tg.includes(t) && !(t === 'vuln' && s.cv.length)).map(t => `<span class="chip tag ${t}">${TAG_LABELS[t]}</span>`).join('');
+  const who = [...s.ac.map(a => `<button class="chip actor" data-q="actor:&quot;${esc(a)}&quot;" data-close title="All stories about ${esc(a)}">${esc(a)}</button>`),
+    ...(s.mw || []).map(m => `<button class="chip malware" data-q="malware:&quot;${esc(m)}&quot;" data-close title="All stories about ${esc(m)}">${esc(m)}</button>`)].join('');
+  const inc = s.inc && D.incidents?.incidents?.find(x => x.id === s.inc);
+  return `<div class="pv">
+  <div class="meta">${avatar(s.s)}<span class="src"><button data-q="source:&quot;${esc(s.s)}&quot;" data-close title="More from ${esc(s.s)}">${esc(s.s)}</button></span>${authorLink(s.au)}
+    <span aria-hidden="true">·</span><time datetime="${new Date(s.d).toISOString()}" title="${esc(fmtFull(s.d))}">${esc(fmtFull(s.d))}</time></div>
+  <h2 id="dr-title" class="pv-title"><a href="${url(s.u)}" target="_blank" rel="noopener">${esc(s.t)}</a></h2>
+  ${tags || catBadges(s) ? `<div class="chips">${tags}<span class="cats">${catBadges(s)}</span></div>` : ''}
+  ${showImages() && s.im ? `<img class="pv-img" src="${url(s.im)}" alt="" loading="lazy" referrerpolicy="no-referrer" decoding="async" onerror="this.remove()">` : ''}
+  ${s.x && !s.so ? `<p class="pv-sum" id="pv-sum">${esc(s.x)}</p>` : ''}
+  ${s.ai ? `<p class="ai-note" title="AI-generated from the headline and summary; check the article"><span>Why it matters</span> ${esc(s.ai)}</p>` : ''}
+  <a class="pv-read" href="${url(s.u)}" target="_blank" rel="noopener">Read the full article on ${esc(s.s)} <span aria-hidden="true">↗</span></a>
+  ${s.cv.length ? `<h3>Vulnerabilities</h3><div class="chips">${s.cv.map(cveChip).join('')}</div>` : ''}
+  ${who ? `<h3>Threat actors &amp; malware</h3><div class="chips">${who}</div>` : ''}
+  ${inc || s.io ? `<h3>More on this</h3><div class="chips">${inc ? `<button class="chip" data-inc="${esc(inc.id)}">Developing story: ${esc(inc.title)} (${inc.events.length} updates) →</button>` : ''}${s.io ? `<button class="chip ioc" data-iocs="${esc(s.id)}">${s.io} indicators of compromise</button>` : ''}</div>` : ''}
+  ${n ? `<h3>Also covered by ${n} other outlet${n > 1 ? 's' : ''}</h3><ul class="pv-outlets">${s.r.map(r => `<li><a href="${url(r[2])}" target="_blank" rel="noopener">${esc(r[1])}</a><div class="muted">${esc(r[0])}${r[4] ? ` · by ${esc(r[4])}` : ''} · ${fmtAgo(r[3])}</div></li>`).join('')}</ul>` : ''}
+  <div class="pv-actions"><button class="save" data-pv-save="${esc(s.id)}" aria-pressed="${isSv}">${icon('bookmark')}<span class="lbl">${isSv ? 'Saved' : 'Save'}</span></button><button class="save" data-pv-share="${esc(s.id)}">Share</button>
+    <a class="report" href="${url(wayback(s.u))}" target="_blank" rel="noopener" title="Saved copy on the Wayback Machine">Archived copy</a>${reportLink(s)}</div>
+</div>`;
 }
 
 // ----- IOC viewer -----
@@ -1520,6 +1563,7 @@ function openDrawer(inner) {
   lastFocus = document.activeElement;
   $('#drawer-root').innerHTML = `<div class="drawer-bg" data-close></div><aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="dr-title"><button class="icon-btn close" data-close aria-label="Close">✕</button>${inner}</aside>`;
   delete $('#drawer-root').dataset.iocs;
+  if ($('#drawer-root').dataset.story) { delete $('#drawer-root').dataset.story; setStoryParam(''); }
   $('.drawer .close').focus();
 }
 let lastFocus = null;
@@ -1947,6 +1991,7 @@ function hideSections(ids = []) {
   if (!TAB[state.tab]) state.tab = 'latest';
 }
 function setTab(t, sub) {
+  closeDrawer();
   if (!TAB[t]) t = 'latest';
   state.tab = t; state.shown = PAGE;
   if (sub) state.sub[t] = sub;
@@ -1977,13 +2022,16 @@ document.addEventListener('click', e => {
   const el = e.target.closest('button, a');
   if (!el) return;
   const d = el.dataset;
+  if (d.preview !== undefined && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) { const id = el.closest('.story')?.dataset.id; if (id && byId.get(id)) { e.preventDefault(); openStory(id); return; } }
+  if (d.pvSave) { const s = byId.get(d.pvSave); if (s) { toggleSave(s); const on = isSaved(s); el.setAttribute('aria-pressed', on); el.querySelector('.lbl').textContent = on ? 'Saved' : 'Save'; $$(`.story[data-id="${CSS.escape(s.id)}"] [data-save]`).forEach(b => setSaveButton(b, s)); if (state.tab === 'saved') render(); } return; }
+  if (d.pvShare) { const s = byId.get(d.pvShare); if (s) { const link = storyLink(s.id); if (navigator.share) navigator.share({ title: s.t, url: link }).catch(() => {}); else navigator.clipboard?.writeText(link).then(() => toast('Link copied'), () => toast(link)); } return; }
   if (d.close !== undefined && !d.q) { closeDrawer(); return; }
   if (d.iocs) { e.preventDefault(); openIocs(d.iocs); return; }
   if (d.hide !== undefined) { const card = el.closest('.story'); const st = byId.get(card?.dataset.id); if (st) openHideMenu(el, st); return; }
   if (d.mute) { mute(d.mute, d.val); return; }
   if (d.unmute) { if (d.unmute === 'id') settings.mute.id = []; else settings.mute[d.unmute] = settings.mute[d.unmute].filter(x => x !== d.val); saveSettings(); el.remove(); render(); return; }
   if (d.showMuted !== undefined) { state.showMuted = !state.showMuted; return render(); }
-  if (d.inc !== undefined) { state.inc = d.inc; state.tab = 'developing'; render(); window.scrollTo({ top: 0 }); return; }
+  if (d.inc !== undefined) { closeDrawer(); state.inc = d.inc; state.tab = 'developing'; render(); window.scrollTo({ top: 0 }); return; }
   if (d.subPlugins) { state.sub.plugins = d.subPlugins; state.plShown = 100; return render(); }
   if (d.plsev) { state.plSev = d.plsev; return render(); }
   if (d.plMore !== undefined) { state.plShown = (state.plShown || 100) + 100; const y = scrollY; render(); setTimeout(() => scrollTo({ top: y }), 0); return; }
@@ -2090,7 +2138,7 @@ function showHelp() {
     <tr><td><code>CVE-2026-1234</code></td><td>A CVE (Enter opens its details)</td></tr>
     <tr><td><code>citrix netscaler</code></td><td>All words must match</td></tr><tr><td><code>"data breach"</code></td><td>Exact phrase</td></tr>
     <tr><td><code>actor:lazarus</code></td><td>Threat actor (aliases resolved)</td></tr><tr><td><code>vendor:fortinet</code></td><td>Vendor</td></tr>
-    <tr><td><code>source:"the record"</code></td><td>One outlet</td></tr><tr><td><code>tag:zeroday</code></td><td>Tag</td></tr><tr><td><code>attack:T1190</code></td><td>ATT&amp;CK technique</td></tr></table>
+    <tr><td><code>source:"the record"</code></td><td>One outlet</td></tr><tr><td><code>author:"jane doe"</code></td><td>Articles by one writer</td></tr><tr><td><code>tag:zeroday</code></td><td>Tag</td></tr><tr><td><code>attack:T1190</code></td><td>ATT&amp;CK technique</td></tr></table>
     <p><button class="save" data-close-help>Close</button></p></div>`;
   div.addEventListener('click', ev => { if (ev.target === div || ev.target.dataset.closeHelp !== undefined) div.remove(); });
   document.body.append(div); $('button', div).focus();
@@ -2161,6 +2209,7 @@ function updateStatus() {
   // The rest of the data arrives in the background; refresh the view once, unless the reader is busy.
   D.rest.then(() => { if (!document.activeElement?.matches('input') && !$('#drawer-root').innerHTML) render(); updateStatus(); });
   const m = location.hash.match(/^#(CVE-\d{4}-\d+)$/i); if (m) openCve(m[1]);
+  if (params.get('story')) openStory(params.get('story'));
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').then(() => { syncSwState(); if (settings.notify.on) registerPeriodicSync(); }).catch(() => {});
   if (D.config.goatcounter) { const g = document.createElement('script'); g.async = true; g.src = 'https://gc.zgo.at/count.js'; g.dataset.goatcounter = `https://${D.config.goatcounter}.goatcounter.com/count`; document.head.append(g); }
 })();

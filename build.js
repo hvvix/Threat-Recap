@@ -107,6 +107,16 @@ function feedImage(b, html) {
   return u.slice(0, 500);
 }
 
+// Article author: <dc:creator>, Atom <author><name>, or RSS <author> ("jane@x.com (Jane Doe)").
+// Placeholders such as "admin" or "Staff" and bare email addresses are dropped.
+const NO_AUTHOR = /^(admin(istrator)?|staff|(the )?editor(s|ial)?( team| staff| desk)?|team|guest( author)?|unknown|webmaster|news ?desk|anonymous|null|none|n\/a|contributor|author)$/i;
+function feedAuthor(b) {
+  const atom = (b.match(/<author\b[^>]*>[\s\S]*?<name>([\s\S]*?)<\/name>/i) || [])[1];
+  let a = toText(unCdata(tag(b, 'dc:creator') || atom || tag(b, 'author') || ''));
+  a = a.replace(/^\S+@\S+\s*\(([^)]+)\)$/, '$1').replace(/\S+@\S+\.\S+/g, '').replace(/^by\s+/i, '').replace(/\s+/g, ' ').replace(/^[\s,;|-]+|[\s,;|-]+$/g, '').trim();
+  return !a || a.length > 80 || NO_AUTHOR.test(a) || /^https?:/i.test(a) || /^[\w-]+(\.[\w-]+)+$/.test(a) ? '' : a;
+}
+
 export function parseFeed(xml) {
   const blocks = xml.match(/<(item|entry)\b[\s\S]*?<\/\1>/gi) || [];
   return blocks.map(b => {
@@ -117,6 +127,7 @@ export function parseFeed(xml) {
     title: rawTitle || (full.length > 140 ? full.slice(0, 140).replace(/\s+\S*$/, '') + '…' : full),
     content: full.length > 1500 ? full.slice(0, 200000) : '',
     img: feedImage(b, rawHtml),
+    author: feedAuthor(b),
     link: parseLink(b),
     date: parseDate(tag(b, 'pubDate') || tag(b, 'published') || tag(b, 'dc:date') || tag(b, 'updated') || tag(b, 'issued') || tag(b, 'a10:updated')),
     summary: toText(tag(b, 'description') || tag(b, 'summary') || tag(b, 'content:encoded') || tag(b, 'content'))
@@ -305,9 +316,10 @@ function toStory(group) {
     ve: all(i => i.vendors).slice(0, 5), at: all(i => i.attack).slice(0, 6), mw: all(i => i.malware).slice(0, 5),
     ct: primary.cats?.length ? primary.cats : all(i => i.cats || []).slice(0, 3), tp: all(i => i.topics || []).slice(0, 6),
     im: primary.img || group.find(i => i.img)?.img || undefined,
+    au: primary.author || undefined,
     b: group.every(i => i.bulk) ? 1 : 0, so: primary.social ? 1 : 0,
     keys: group.map(i => i.key),
-    r: byDate.filter(i => i !== primary).map(i => [i.source, i.title, i.link, i.date]).slice(0, 30),
+    r: byDate.filter(i => i !== primary).map(i => i.author ? [i.source, i.title, i.link, i.date, i.author] : [i.source, i.title, i.link, i.date]).slice(0, 30),
   };
 }
 export const clip = (s, n) => (s.length > n ? s.slice(0, n).replace(/\s+\S*$/, '') + '…' : s);
@@ -575,6 +587,8 @@ async function main() {
     const iocs = it.content && ['research', 'advisory'].includes(it.src.cat) ? extractIocs(it.content) : undefined;
     store[key] = { key, title: it.title, link: normLink(it.link), summary: it.summary, date, firstSeen: prev?.firstSeen ?? now,
       source: it.src.name, cat: it.src.cat, bulk: it.src.bulk ? 1 : 0, social: it.src.cat === 'social' ? 1 : 0,
+      // The outlet's own name as "author" (CISA, Cloudforce One…) adds nothing.
+      author: it.src.cat === 'social' ? '' : [it.author || prev?.author || ''].find(a => a && !it.src.name.toLowerCase().includes(a.toLowerCase()) && !a.toLowerCase().includes(it.src.name.toLowerCase())) || '',
       iocs: iocs !== undefined ? iocs : prev?.iocs, iocChecked: iocs !== undefined || prev?.iocChecked ? 1 : 0,
       // Social posts get no preview image: their images are often screenshots of leak-site posts.
       ...(it.src.posts ? { img: '', imgChecked: 1 } : { img: it.img || prev?.img || '', imgChecked: it.img ? 1 : prev?.imgChecked || 0 }) };
@@ -718,6 +732,11 @@ async function main() {
   // an update without downloading everything.
   const weekAgo = generated - 7 * DAY;
   await writeJSON(path.join(OUT, 'news-7d.json'), { generated, stories: stories.filter(s => s.d >= weekAgo) });
+  // Longer summaries (the feed's own description, up to ~700 characters) for the story preview panel.
+  // A separate file, loaded only when someone opens a preview, so the news files stay small.
+  const longSum = {};
+  for (const s of stories) if (s.d >= weekAgo && !s.so) { const t = store[linkKey(s.u)]?.summary || ''; if (t.length > (s.x || '').length + 40) longSum[s.id] = clip(t, 700); }
+  await writeJSON(path.join(OUT, 'summaries-7d.json'), { generated, s: longSum });
   await writeJSON(path.join(OUT, 'news-old.json'), { generated, stories: stories.filter(s => s.d < weekAgo) });
   await writeJSON(path.join(OUT, 'cves-core.json'), {
     generated, kev: kevRecent, kevIndex, epss,
