@@ -424,7 +424,22 @@ function fixFromCna(cna) {
   }
   const refs = (cna.references || []).filter(r => (r.tags || []).some(t => /vendor-advisory|patch|mitigation|release-notes/.test(t))).map(r => r.url);
   const adv = (refs.length ? refs : (cna.references || []).map(r => r.url).filter(u => !/nvd\.nist|cve\.org|mitre\.org|github\.com\/advisories/.test(u))).slice(0, 3);
-  return prods.length || adv.length ? { p: prods.slice(0, 4), a: adv, v: FIX_V } : null;
+  return tidyFix(prods.length || adv.length ? { p: prods.slice(0, 4), a: adv, v: FIX_V } : null);
+}
+// Clean-up that also applies to fix data stored earlier: repeated vendor names ("Microsoft
+// Microsoft 365 Apps"), several versions in one value ("2.4.9, 2.4.8-p5"), and values that are
+// not versions: commit IDs, wildcards, and links (Microsoft puts its release page in the
+// version field; that one becomes an advisory link instead).
+function tidyFix(fx) {
+  if (!fx) return fx;
+  const links = [];
+  const clean = (list, keepWild) => [...new Set(list.flatMap(v => String(v).split(/,\s*/)).map(v => v.trim()).filter(v => {
+    if (/^https?:\/\//i.test(v)) { links.push(v); return false; }
+    return v && /\d/.test(v) && !COMMIT.test(v) && (keepWild || !/\*/.test(v)) && !/^(n\/?a|unknown|unspecified|-)$/i.test(v);
+  }))];
+  const p = (fx.p || []).map(x => ({ ...x, p: cleanVp(x.p || ''), f: clean(x.f || []).slice(0, x.b ? 12 : 8), u: clean(x.u || [], true).filter(v => v !== '*') })).filter(x => x.f.length || x.u.length);
+  const a = [...new Set([...(fx.a || []), ...links])].slice(0, 4);
+  return p.length || a.length ? { ...fx, p, a } : null;
 }
 
 async function fetchEpss(ids) {
@@ -730,7 +745,7 @@ async function main() {
 
   // Fix map, breach sizes, developing stories, optional AI CVE explanations
   const fix = {};
-  for (const id of fixIds) if (cveCache[id]?.fx) fix[id] = cveCache[id].fx;
+  for (const id of fixIds) { const fx = tidyFix(cveCache[id]?.fx); if (fx) fix[id] = fx; }
   for (const s of stories) {
     if (!s.tg.includes('breach')) continue;
     const b = breachSize([s.t, s.x, ...s.r.map(r => r[1])].join(' . '));
