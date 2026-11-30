@@ -1316,7 +1316,7 @@ function renderSources() {
   const day = {}; for (const s of D.news.stories) if (now - s.d < DAY) { day[s.s] = (day[s.s] || 0) + 1; for (const r of s.r) if (now - r[3] < DAY) day[r[0]] = (day[r[0]] || 0) + 1; }
   const groups = [['research', 'Threat research & intel'], ['news', 'Cybersecurity news'], ['advisory', 'Alerts & advisories'], ['tool', 'Databases & tools (no feed)']];
   const repo = D.config.repoUrl;
-  $('#view').innerHTML = `<div class="note">We read these sources' public RSS/Atom feeds about every 20 minutes and link straight to the original article. Feeds marked <em>via ifin</em> come from the public <a href="https://news.ifin.network/" target="_blank" rel="noopener">IFIN news feed</a> because the publisher has none. ${repo ? `<a href="${url(repo)}/issues/new?title=${encodeURIComponent('Source suggestion / broken source')}" target="_blank" rel="noopener">Suggest a source or report a problem</a>.` : ''}</div>` +
+  $('#view').innerHTML = `<div class="note">We read these sources' public RSS/Atom feeds about every 30 minutes and link straight to the original article. Feeds marked <em>via ifin</em> come from the public <a href="https://news.ifin.network/" target="_blank" rel="noopener">IFIN news feed</a> because the publisher has none. ${repo ? `<a href="${url(repo)}/issues/new?title=${encodeURIComponent('Source suggestion / broken source')}" target="_blank" rel="noopener">Suggest a source or report a problem</a>.` : ''}</div>` +
     groups.map(([c, label]) => {
       let rows = list.filter(s => s.c === c);
       if (q) rows = rows.filter(s => s.n.toLowerCase().includes(q));
@@ -1530,7 +1530,7 @@ function openSettings() {
     <label><input type="checkbox" name="n" value="saved" ${settings.notify.saved ? 'checked' : ''}> Updates to saved stories</label>
   </div>${pushAvailable() ? `
   <label class="toggle" style="margin-top:10px"><input type="checkbox" id="n-push" ${settings.notify.push ? 'checked' : ''}> Also when the app is closed (push alerts)</label>
-  <p class="desc">${isIPhone() && !installed() ? '<strong>On iPhone, install Threat Recap to your home screen first</strong> (Share → Add to Home Screen), then turn this on from the installed app. ' : ''}Zero-days, newly exploited CVEs and stories about your stack are pushed to this device after each update (about every 20 minutes). Your stack's vendor names are stored with the push address so the right alerts reach you; nothing else is.</p>` : ''}
+  <p class="desc">${isIPhone() && !installed() ? '<strong>On iPhone, install Threat Recap to your home screen first</strong> (Share → Add to Home Screen), then turn this on from the installed app. ' : ''}Zero-days, newly exploited CVEs and stories about your stack are pushed to this device after each update (about every 30 minutes). Your stack's vendor names are stored with the push address so the right alerts reach you; nothing else is.</p>` : ''}
   <button class="save" id="n-test">Send a test notification</button>`}
   ${mutedPanel()}
   <h3>Language</h3>

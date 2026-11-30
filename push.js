@@ -139,7 +139,7 @@ function countryMsg(c) {
 }
 
 // Morning recap: once a day per subscriber, at the first update between 7 and 11 AM in their time zone
-// (updates run every 4 hours, so exactly one lands in that window). Same numbers as the site's Daily brief.
+// (updates run about every 30 minutes; morningSent keeps it to one a day). Same numbers as the site's Daily brief.
 const morningSent = { ...(state?.morning || {}) };
 function localTime(tz) {
   try {

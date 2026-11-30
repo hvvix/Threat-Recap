@@ -7,8 +7,8 @@ const $ = s => document.querySelector(s);
 const MIN = 6e4, HOUR = 36e5, DAY = 864e5;
 const params = new URLSearchParams(location.search);
 const ROTATE = Math.max(6, Number(params.get('rotate')) || 15) * 1000;
-const REFRESH = 5 * MIN;          // check often; the data itself changes about every 20 minutes
-const STALE = 5 * HOUR;           // updates run about every 4 hours; older than this means something is wrong
+const REFRESH = 5 * MIN;          // check often; the data itself changes about every 30 minutes
+const STALE = 2 * HOUR;           // updates run about every 30 minutes; older than this means something is wrong
 const RELOAD = 6 * HOUR;          // pick up new versions of the page itself
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const ago = t => { const m = Math.max(0, Math.round((Date.now() - t) / MIN)); return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`; };

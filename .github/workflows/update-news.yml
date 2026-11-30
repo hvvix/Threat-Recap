@@ -1,7 +1,8 @@
 name: update-news
 
-# Rebuilds the data every 20 minutes and publishes public/ to GitHub Pages.
-# Runs at :07, :27 and :47: GitHub's scheduler is busiest (and delays or drops runs) on the hour marks.
+# Rebuilds the data and publishes public/ to GitHub Pages. An external timer (cron-job.org) starts it
+# every 30 minutes; GitHub's own schedule below is a best-effort backup at :07, :27 and :47, away from
+# the hour marks where its scheduler is busiest and delays or drops runs.
 on:
   schedule:
     - cron: "7,27,47 * * * *"
