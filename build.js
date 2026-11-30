@@ -261,12 +261,35 @@ export function analyse(it, src, kev, now) {
 }
 
 // ---------- clustering (same story from several outlets) ----------
-const STOP = new Set('a an the and or of to in on for with by from at as is are was were be been has have had it its this that these those new over after amid into about via vs how why what who more than out up can could will would may might not no now just their they them our your you we us his her he she says said report reports update updates patch patches fixes fix flaw flaws vulnerability vulnerabilities security attack attacks attackers hackers hacker cyber cybersecurity data warns warning critical exploited exploit issues issue users'.split(' '));
-const tokens = t => new Set(t.toLowerCase().replace(/cve-\d{4}-\d+/g, ' ').match(/[a-z0-9][a-z0-9.+-]{2,}/g)?.filter(w => !STOP.has(w)) || []);
+const STOP = new Set('a an the and or of to in on for with by from at as is are was were be been has have had it its this that these those new over after amid into about via vs how why what who more than out up can could will would may might not no now just their they them our your you we us his her he she says said report reports update updates patch patches fixes fix flaw flaws vulnerability vulnerabilities security attack attacks attackers hackers hacker cyber cybersecurity data warns warning critical exploited exploit issues issue users remote code execution rce privilege escalation server servers'.split(' '));
+// Rough stemming so "breached"/"breach" and "changes"/"change" match: strip -ing/-ed/-es/-s, then a final e.
+const stem = w => (/\d/.test(w) || w.length <= 4 ? w : w.replace(/(ing|ed|es|s)$/, '').replace(/e$/, ''));
+const STOP_STEM = new Set([...STOP].map(stem));
+const tokens = t => new Set((t.toLowerCase().replace(/cve-\d{4}-\d+/g, ' ').match(/[a-z0-9][a-z0-9.+-]{2,}/g) || []).filter(w => !STOP.has(w)).map(stem).filter(w => w.length > 2 && !STOP_STEM.has(w)));
 function jaccard(a, b) { let n = 0; for (const x of a) if (b.has(x)) n++; return n / (a.size + b.size - n || 1); }
 
 // Recurring boilerplate headlines that must never anchor a merge.
-const GENERIC = /^(CISA Adds .* to Catalog|CISA Releases .* (Industrial Control Systems )?Advisories|ISC Stormcast|Week in review|This week in|Weekly Update|SANS ISC Stormcast)/i;
+const GENERIC = /^(Hack Tuesday|CISA Adds .* to Catalog|CISA Releases .* (Industrial Control Systems )?Advisories|ISC Stormcast|Week in review|This week in|Weekly Update|SANS ISC Stormcast)|named a leader|magic quadrant|^In Other News|thanksgiving|happy (new year|holidays)|merry christmas/i;
+
+// The same article twice from one outlet: once through Google News (used while the outlet's own
+// feed is blocked) and once from its own feed, or reposted under a second link at the same time.
+// Keeps the direct link, else the oldest copy. Bulk feeds reuse titles for different advisories.
+const normTitle = t => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const isGoogleNews = u => /^https:\/\/news\.google\.com\//.test(u || '');
+export function findReposts(list) {
+  const by = new Map(), drop = [];
+  for (const it of list) { if (it.bulk || it.social) continue; const k = `${it.source}|${normTitle(it.title)}`; by.set(k, [...(by.get(k) || []), it]); }
+  for (const g of by.values()) {
+    if (g.length < 2) continue;
+    g.sort((x, y) => (isGoogleNews(x.link) - isGoogleNews(y.link)) || x.date - y.date);
+    const keep = [];
+    for (const it of g) {
+      const twin = keep.find(k => Math.abs(k.date - it.date) <= (isGoogleNews(k.link) || isGoogleNews(it.link) ? 3 * DAY : 36e5));
+      if (twin) drop.push(it); else keep.push(it);
+    }
+  }
+  return drop;
+}
 
 function cluster(items) {
   const parent = items.map((_, i) => i);
@@ -281,6 +304,30 @@ function cluster(items) {
     parent[c] = r; for (const s of srcs[c]) srcs[r].add(s);
   };
   const tok = items.map(i => tokens(i.title));
+  // Rare words count for more: "RuneScape" or "FinCEN" says more about the story than "password".
+  // Weighted overlap = weight of shared words / weight of all words in the two headlines.
+  const df = {}; for (const t of tok) for (const w of t) df[w] = (df[w] || 0) + 1;
+  const N = items.length, idf = w => Math.log(1 + N / df[w]);
+  // Vendor names weigh a quarter: one vendor has many different stories in a week.
+  const wsim = (a, b, low) => { const wt = w => idf(w) * (low.has(w) ? 0.25 : 1); let s = 0, u = 0; for (const w of a) { const v = wt(w); u += v; if (b.has(w)) s += v; } for (const w of b) if (!a.has(w)) u += wt(w); return u ? s / u : 0; };
+  // Names: rare words that are capitalised even mid-headline in sentence-case titles ("RuneScape",
+  // "FinCEN", "1Password", but not "shuts"), and are not a vendor name (one vendor has many stories).
+  // Two headlines within two days sharing a name need less other overlap to count as one story.
+  // A word is a name if it is written in an unusual shape anywhere ("RuneScape", "FinCEN", "pCloud",
+  // "1Password", "Java4Shell"), or if sentence-case headlines capitalise it mid-sentence at least twice and always.
+  const caps = {}, shaped = new Set();
+  const word = w => w.match(/[A-Za-z0-9][A-Za-z0-9.+]*/)?.[0];
+  for (const it of items) {
+    const all = it.title.split(/\s+/);
+    for (const w of all.map(word).filter(Boolean)) if (/[a-z][A-Z]/.test(w) || /^\d+[A-Za-z]{3,}/.test(w) || /[A-Za-z]\d+[A-Za-z]/.test(w)) shaped.add(stem(w.toLowerCase()));
+    const ws = all.slice(1);
+    if (ws.filter(w => /^[a-z]/.test(w)).length < 2) continue;            // Title Case headline: tells us nothing
+    for (const w of ws.map(word).filter(Boolean)) { const c = (caps[stem(w.toLowerCase())] ||= [0, 0]); c[1]++; if (/^[A-Z0-9]/.test(w)) c[0]++; }
+  }
+  const isName = w => w.length >= 4 && !/^[\d.,]+$/.test(w) && !w.includes('-') && df[w] <= 12
+    && (shaped.has(w) || (caps[w] && caps[w][1] >= 2 && caps[w][0] / caps[w][1] >= 0.9));
+  const vendorWords = it => new Set((it.vendors || []).flatMap(v => [...tokens(v)]));
+  const vw = items.map(vendorWords);
   const order = items.map((_, i) => i).sort((a, b) => items[a].date - items[b].date);
   for (let x = 0; x < order.length; x++) {
     const i = order[x], A = items[i];
@@ -291,8 +338,15 @@ function cluster(items) {
       if (A.source === B.source || A.social || B.social || GENERIC.test(A.title) || GENERIC.test(B.title)) continue;
       const cvesA = A.cves, cvesB = B.cves;
       const shareCve = cvesA.length && cvesA.length <= 3 && cvesB.length && cvesB.length <= 3 && cvesA.some(c => cvesB.includes(c));
-      const sim = tok[i].size >= 3 && tok[j].size >= 3 ? jaccard(tok[i], tok[j]) : 0;
-      if ((shareCve && (sim >= 0.12 || A.bulk || B.bulk)) || (gap < 3 * DAY && sim >= 0.5)) union(i, j);
+      const ok = tok[i].size >= 3 && tok[j].size >= 3;
+      const sim = ok ? jaccard(tok[i], tok[j]) : 0;
+      // Headlines naming different CVEs are different stories, however alike the wording.
+      const otherCves = cvesA.length && cvesB.length && !cvesA.some(c => cvesB.includes(c));
+      const named = gap < 2 * DAY && [...tok[i]].some(w => tok[j].has(w) && isName(w) && !vw[i].has(w) && !vw[j].has(w));
+      const ok2 = tok[i].size >= 2 && tok[j].size >= 2;                    // short headlines may still share a name
+      const ws = ok2 && !otherCves && gap < 3 * DAY ? wsim(tok[i], tok[j], new Set([...vw[i], ...vw[j]])) : 0;
+      const close = gap < 3 * DAY && !otherCves && (sim >= 0.5 || (ok && ws >= 0.36) || (named && ws >= 0.2));
+      if ((shareCve && (sim >= 0.12 || A.bulk || B.bulk)) || close) union(i, j);
     }
   }
   const groups = new Map();
@@ -646,6 +700,9 @@ async function main() {
     list.sort((a, b) => b.date - a.date);
     list.forEach((it, i) => { if (now - it.date > (it.social ? 7 : KEEP_DAYS) * DAY || i >= (it.bulk ? KEEP_BULK : it.social ? 30 : MAX_PER_SOURCE)) delete store[it.key]; });
   }
+  const reposts = findReposts(Object.values(store));
+  for (const it of reposts) delete store[it.key];
+  if (reposts.length) log(`Reposts: dropped ${reposts.length} second copies (Google News or same-time reposts)`);
   // Research posts whose feed only has an excerpt: fetch the article once and look for IOCs.
   const needPage = Object.values(store).filter(it => it.cat === 'research' && !it.iocChecked && now - it.date < 14 * DAY).sort((a, b) => b.date - a.date).slice(0, Number(process.env.IOC_FETCHES || 30));
   await pool(needPage, 6, async it => { try { it.iocs = extractIocs(await fetchArticleText(it.link)); } catch {} it.iocChecked = 1; });
