@@ -375,25 +375,56 @@ async function lookupCveOrg(id) {
   const metrics = [...(cna.metrics || []), ...(j.containers?.adp || []).flatMap(a => a.metrics || [])];
   const desc = (cna.descriptions || []).find(d => d.lang?.startsWith('en'))?.value || '';
   const aff = cna.affected?.[0];
-  return { pub: Date.parse(j.cveMetadata?.datePublished) || undefined, sc: pickCvss(metrics), x: clip(desc, 320), vp: aff ? `${aff.vendor || ''} ${aff.product || ''}`.trim() : '', t: cna.title || '', fx: fixFromCna(cna), fxck: Date.now() };
+  return { pub: Date.parse(j.cveMetadata?.datePublished) || undefined, sc: pickCvss(metrics), x: clip(desc, 320), vp: aff ? prodName(aff.vendor, aff.product) : '', t: cna.title || '', fx: fixFromCna(cna), fxck: Date.now() };
 }
 
+// "Linux Linux" -> "Linux kernel", "WordPress WordPress Core" -> "WordPress Core", "Microsoft Windows" stays.
+const NA = /^(n\/?a|unknown|unspecified)$/i;
+export function prodName(vendor, product) {
+  const v = vendor && !NA.test(vendor) ? String(vendor).trim() : '', p = product && !NA.test(product) ? String(product).trim() : '';
+  if (/^linux$/i.test(v) && /^linux( kernel)?$/i.test(p)) return 'Linux kernel';
+  if (!v || !p) return v || p;
+  return p.toLowerCase().startsWith(v.toLowerCase()) ? p : `${v} ${p}`;
+}
+// Names stored before prodName existed: "Linux Linux", "WordPress WordPress Core".
+const cleanVp = vp => { if (!vp) return vp; const [v, ...rest] = String(vp).split(' '); return prodName(v, rest.join(' ')) || vp; };
+// Commit IDs are not versions anyone can install (the Linux kernel lists one per stable branch).
+const COMMIT = /^[0-9a-f]{12,64}$/i;
+// Fix data parsed before v2 (commit IDs, "Linux Linux", Citrix build numbers without their version) is looked up again.
+const FIX_V = 2;
+const staleFix = fx => !!fx && fx.v !== FIX_V && (fx.p || []).some(p => p.f.some(v => COMMIT.test(v)) || /^(linux linux|citrix )/i.test(p.p));
+
 // "How to fix": fixed versions per product and vendor advisory links, from the CVE record.
-// Affected ranges like { lessThan: "14.1-73.37" } mean "fixed in 14.1-73.37".
+// Affected ranges like { lessThan: "14.1-73.37" } mean "fixed in 14.1-73.37". Records that are
+// affected by default and list each version line's first fixed release as unaffected
+// ({ version: "6.1.174", lessThanOrEqual: "6.1.*", status: "unaffected" }, as the Linux kernel
+// does) give one fix per line; those are marked b so the page says to pick your own line.
 function fixFromCna(cna) {
-  const prods = [];
+  const byName = new Map();
   for (const a of cna.affected || []) {
-    const fixed = new Set(), upto = new Set();
+    const name = prodName(a.vendor, a.product);
+    const e = byName.get(name) || { p: name, f: new Set(), u: new Set(), b: 0 };
     for (const v of a.versions || []) {
-      if (v.status === 'affected' && v.lessThan && !/^[*0]$|^n\/?a$/i.test(v.lessThan)) fixed.add(v.lessThan);
-      if (v.status === 'affected' && v.lessThanOrEqual && !/^[*]$/.test(v.lessThanOrEqual)) upto.add(v.lessThanOrEqual);
-      for (const c of v.changes || []) if (c.status === 'unaffected' && c.at) fixed.add(c.at);
+      if (v.versionType === 'git') continue;
+      // Citrix-style { version: "14.1", lessThan: "8.50", versionType: "patch" } is build 14.1-8.50.
+      if (v.status === 'affected' && v.lessThan && !/^[*0]$|^n\/?a$/i.test(v.lessThan)) e.f.add(v.versionType === 'patch' && v.version && !/^[*0]$/.test(v.version) && !v.lessThan.startsWith(v.version) ? `${v.version}-${v.lessThan}` : v.lessThan);
+      if (v.status === 'affected' && v.lessThanOrEqual && !/^[*]$/.test(v.lessThanOrEqual)) e.u.add(v.lessThanOrEqual);
+      if (v.status === 'unaffected' && !v.lessThan && v.version && !/^[*0]$|^n\/?a$/i.test(v.version) && (a.defaultStatus === 'affected' || v.lessThanOrEqual)) {
+        e.f.add(v.version);
+        if (/\*$/.test(v.lessThanOrEqual || '') && v.lessThanOrEqual !== '*') e.b = 1;
+      }
+      for (const c of v.changes || []) if (c.status === 'unaffected' && c.at) e.f.add(c.at);
     }
-    if (fixed.size || upto.size) prods.push({ p: [a.vendor, a.product].filter(x => x && x !== 'n/a').join(' '), f: [...fixed].slice(0, 5), u: [...upto].slice(0, 3) });
+    byName.set(name, e);
+  }
+  const prods = [];
+  for (const e of byName.values()) {
+    const f = [...e.f].filter(v => !COMMIT.test(v)); if (e.b) f.sort((x, y) => x.localeCompare(y, 'en', { numeric: true }));
+    if (f.length || e.u.size) prods.push({ p: e.p, f: f.slice(0, e.b ? 12 : 5), u: [...e.u].slice(0, 3), ...(e.b && f.length > 1 ? { b: 1 } : {}) });
   }
   const refs = (cna.references || []).filter(r => (r.tags || []).some(t => /vendor-advisory|patch|mitigation|release-notes/.test(t))).map(r => r.url);
   const adv = (refs.length ? refs : (cna.references || []).map(r => r.url).filter(u => !/nvd\.nist|cve\.org|mitre\.org|github\.com\/advisories/.test(u))).slice(0, 3);
-  return prods.length || adv.length ? { p: prods.slice(0, 4), a: adv } : null;
+  return prods.length || adv.length ? { p: prods.slice(0, 4), a: adv, v: FIX_V } : null;
 }
 
 async function fetchEpss(ids) {
@@ -642,7 +673,7 @@ async function main() {
     catch { cveCache[id] = { ...cveCache[id], ck: now }; }
   });
   const fixIds = [...new Set([...wanted, ...recent.filter(r => r.sc?.s >= 9).map(r => r.id)])];
-  const needFix = fixIds.filter(id => !cveCache[id]?.fxck || (!cveCache[id].fx && now - cveCache[id].fxck > 3 * DAY)).slice(0, Number(process.env.FIX_LOOKUPS || 300));
+  const needFix = fixIds.filter(id => !cveCache[id]?.fxck || (!cveCache[id].fx && now - cveCache[id].fxck > 3 * DAY) || staleFix(cveCache[id].fx)).slice(0, Number(process.env.FIX_LOOKUPS || 300));
   await pool(needFix, 8, async id => {
     try { const r = await lookupCveOrg(id); cveCache[id] = { ...cveCache[id], ...(cveCache[id]?.sc ? { fx: r.fx, fxck: r.fxck, vp: cveCache[id].vp || r.vp, t: cveCache[id].t || r.t, x: cveCache[id].x || r.x, pub: cveCache[id].pub || r.pub } : r), ck: cveCache[id]?.ck || now }; }
     catch { cveCache[id] = { ...cveCache[id], fxck: now - 2 * DAY }; }
@@ -665,7 +696,7 @@ async function main() {
   log(`PoC watch: checked ${checked}, ${Object.keys(poc).length} CVEs with public exploits`);
   const epss = await fetchEpss([...new Set([...wanted, ...recent.filter(r => r.sc?.s >= 7).map(r => r.id)])]);
   const info = {};
-  for (const id of wanted) { const c = cveCache[id]; if (c) info[id] = { s: c.sc?.s, v: c.sc?.v, x: c.x, vp: c.vp, t: c.t, p: c.pub }; }
+  for (const id of wanted) { const c = cveCache[id]; if (c) info[id] = { s: c.sc?.s, v: c.sc?.v, x: c.x, vp: cleanVp(c.vp), t: c.t, p: c.pub }; }
   const kevIndex = Object.fromEntries(kevList.map(k => [k.id, k.d]));
 
   // 6. Ransomware & supply chain (independent, failures are non-fatal)

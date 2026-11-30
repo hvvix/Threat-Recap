@@ -852,3 +852,4 @@ main.wrap > h1, main.wrap .panel h1 { font: 700 34px/1.15 var(--serif); letter-s
 .cve-tl li::before { content: ""; position: absolute; inset-inline-start: -6px; top: 12px; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); border: 2px solid var(--accent); }
 .cve-tl .when { font: 500 12.5px var(--mono); color: var(--muted); padding-top: 1px; }
 .cve-tl .rel { grid-column: 2; font-size: 12.5px; }
+.fix-note { font-size: 12.5px; margin-top: 4px; }

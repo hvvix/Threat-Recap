@@ -1780,7 +1780,7 @@ function mutedPanel() {
 // ----- 2 & 5. How to fix, and plain-English explanations for CVEs -----
 function fixLine(id) {
   const f = D.cves.fix?.[id], k = kevById.get(id);
-  const parts = (f?.p || []).slice(0, 2).map(p => p.f.length ? `${esc(p.p || 'Fixed')}: upgrade to <b>${p.f.slice(0, 3).map(esc).join('</b>, <b>')}</b>${p.f.length > 3 ? ' …' : ''} or later` : `${esc(p.p)}: versions up to ${p.u.map(esc).join(', ')} are affected`);
+  const parts = (f?.p || []).slice(0, 2).map(p => p.f.length ? p.b ? `${esc(p.p || 'Fixed')}: fixed in <b>${p.f.slice(-3).map(esc).join('</b>, <b>')}</b>${p.f.length > 3 ? ' …' : ''} (pick the release for your version line)` : `${esc(p.p || 'Fixed')}: upgrade to <b>${p.f.slice(0, 3).map(esc).join('</b>, <b>')}</b>${p.f.length > 3 ? ' …' : ''} or later` : `${esc(p.p)}: versions up to ${p.u.map(esc).join(', ')} are affected`);
   const adv = f?.a?.[0] || k?.adv?.[0];
   if (!parts.length && !adv && !k?.ra) return '';
   const action = !parts.length && k?.ra ? esc(k.ra.replace(/\.\s/g, '.\u0001').split('\u0001')[0]) : '';
@@ -1791,7 +1791,7 @@ function fixSection(id) {
   if (!f && !k) return '<h3>How to fix</h3><p class="muted">No fixed versions published yet — check the vendor advisory from NVD.</p>';
   const advs = [...new Set([...(f?.a || []), ...(k?.adv || [])])];
   return `<h3>How to fix</h3>
-    ${(f?.p || []).length ? `<table class="fix-table"><thead><tr><th>Product</th><th>Fixed in</th></tr></thead><tbody>${f.p.map(p => `<tr><td>${esc(p.p)}</td><td>${p.f.length ? p.f.map(v => `<code>${esc(v)}</code>`).join(' ') : `Affected up to ${p.u.map(esc).join(', ')}`}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${(f?.p || []).length ? `<table class="fix-table"><thead><tr><th>Product</th><th>Fixed in</th></tr></thead><tbody>${f.p.map(p => `<tr><td>${esc(p.p)}</td><td>${p.f.length ? p.f.map(v => `<code>${esc(v)}</code>`).join(' ') : `Affected up to ${p.u.map(esc).join(', ')}`}${p.b ? '<div class="muted fix-note">Each version line has its own fix. Find the line you run (for example 6.1.x) and update to the release shown for it, or any later one.</div>' : ''}</td></tr>`).join('')}</tbody></table>` : ''}
     ${k?.ra ? `<p><b>CISA required action:</b> ${esc(k.ra.replace(/\.\s/g, '.\u0001').split('\u0001').slice(0, 2).join(' '))}</p>` : ''}
     ${advs.length ? `<ul class="rel">${advs.map(u => { let h = u; try { h = new URL(u).hostname; } catch {} return `<li><a href="${url(u)}" target="_blank" rel="noopener">Advisory on ${esc(h)}</a> <a class="muted" href="${url(wayback(u))}" target="_blank" rel="noopener">(archived copy)</a></li>`; }).join('')}</ul>` : ''}`;
 }
