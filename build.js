@@ -23,6 +23,7 @@ import { writeSite } from './site.js';
 import { catRegex, PRODUCTS } from './topics.js';
 import { buildRadar } from './radar.js';
 import { buildAbuse } from './abusech.js';
+import { buildTicker } from './ticker.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(ROOT, 'public', 'data');
@@ -907,6 +908,7 @@ async function main() {
   if (plugins.length) await writeJSON(path.join(OUT, 'plugins.json'), { generated, plugins });
   if (world) await writeJSON(path.join(OUT, 'world.json'), world);
   await writeJSON(path.join(OUT, 'supply.json'), { generated, advisories: supply });
+  try { await buildTicker({ root: ROOT, log, now: generated }); } catch (e) { log('Ticker failed:', e.message); }
   const st = Object.fromEntries(status.map(s => [s.n, s]));
   // Flags for ransomware countries and the countries in the Internet pulse section
   const radarCc = [];

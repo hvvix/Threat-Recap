@@ -81,7 +81,7 @@ const uiLang = (() => {
 })();
 const LOC = uiLang === 'en' ? undefined : ({ zh: 'zh-CN', pt: 'pt-BR' }[uiLang] || uiLang);
 const I18N = { on: false, exact: new Map(), pats: [], memo: new Map(), miss: params.has('i18n-audit') ? new Set() : null };
-const I18N_SKIP = 'script,style,code,pre,kbd,textarea,[translate="no"],.head h3 a,.rtitle,p.sum,.ai-note > :not(span),.more ul,.hero-outlets,.pv-title,.pv-sum,.pv-outlets a,.b-top a,.rel a,.src,.rsrc,.au button,.chip.actor,.chip.malware,.chip.topic,.chip.cve,.ioc-list,.clamp,.inc-line button,.widget li a,.cr-title,.brand span';
+const I18N_SKIP = 'script,style,code,pre,kbd,textarea,[translate="no"],.head h3 a,.rtitle,p.sum,.ai-note > :not(span),.more ul,.hero-outlets,.pv-title,.pv-sum,.pv-outlets a,.b-top a,.rel a,.src,.rsrc,.au button,.chip.actor,.chip.malware,.chip.topic,.chip.cve,.ioc-list,.clamp,.inc-line button,.widget li a,.cr-title,.brand span,.bk-t';
 const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 async function loadLanguage() {
   if (uiLang === 'en') return;
@@ -2342,6 +2342,83 @@ if (/iPhone|iPad|iPod/.test(navigator.userAgent) && !installed() && !store.get('
   $('#install-tip-close').addEventListener('click', () => { $('#install-tip').hidden = true; store.set('installTipDone', true); });
 }
 
+// ---------- breaking-news ticker ----------
+// A TV-style bar along the bottom: the topic everyone is writing about right now (found by build.js,
+// e.g. "Microsoft IIS"), new CISA KEV entries, new public exploits and big breaches (data/ticker.json).
+// It pauses on hover, on keyboard focus and with its pause button; with reduced motion it shows one
+// headline at a time instead of scrolling. ✕ hides it until the lead story changes.
+const BK_KIND = { exploit: 'Exploited', kev: 'CISA KEV', poc: 'Exploit code', breach: 'Breach', patch: 'Patch', ransom: 'Ransomware', news: 'News' };
+const BK = { items: [], i: 0, timer: 0, paused: store.get('tickerPaused', false), still: matchMedia('(prefers-reduced-motion: reduce)') };
+async function initTicker(fresh = false) {
+  let T = null;
+  if (!(D.config.hide || []).includes('ticker')) { try { T = await getJSON('ticker.json', fresh); } catch {} }
+  const items = (T?.items || []).filter(i => i.t && BK_KIND[i.k]);
+  const lead = T?.topics?.[0]?.name || '';
+  const sig = `${lead}|${items[0]?.sid || items[0]?.cve || items[0]?.t || ''}`;
+  let bar = $('#breaking');
+  if (!items.length || store.get('tickerHidden', '') === sig) { if (bar) bar.hidden = true; document.body.classList.remove('has-breaking'); return; }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'breaking'; bar.className = 'breaking'; bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Breaking security news');
+    bar.innerHTML = `<div class="bk-flag"><span class="bk-dot" aria-hidden="true"></span><span class="bk-word">Breaking</span><span class="bk-topic" translate="no"></span></div>
+      <div class="bk-track"><ul class="bk-list"></ul></div>
+      <div class="bk-ctl"><button class="bk-btn" data-bk="prev" aria-label="Previous headline" title="Previous headline">‹</button><button class="bk-btn" data-bk="next" aria-label="Next headline" title="Next headline">›</button><button class="bk-btn" data-bk="pause" aria-pressed="false"></button><button class="bk-btn" data-bk="close" aria-label="Hide the breaking news bar" title="Hide until there is new breaking news">✕</button></div>`;
+    document.body.append(bar);
+    bar.addEventListener('click', e => {
+      const b = e.target.closest('[data-bk]'); if (!b) return;
+      const a = b.dataset.bk;
+      if (a === 'pause') { BK.paused = !BK.paused; store.set('tickerPaused', BK.paused); bkState(); }
+      else if (a === 'close') { store.set('tickerHidden', bar.dataset.sig); bar.hidden = true; document.body.classList.remove('has-breaking'); clearInterval(BK.timer); toast('Breaking news bar hidden until the next big story'); }
+      else { BK.i = (BK.i + (a === 'next' ? 1 : -1) + BK.items.length) % BK.items.length; bkShow(); }
+    });
+    BK.still.addEventListener?.('change', () => bkRender());
+  }
+  bar.dataset.sig = sig;
+  const top = T.topics?.[0];
+  const tEl = $('.bk-topic', bar);
+  tEl.textContent = lead; tEl.hidden = !lead;
+  if (top) tEl.title = `${top.n} headlines from ${top.outlets} outlets in the last 4 days${top.cves?.length ? ` · ${top.cves.join(', ')}` : ''}`;
+  BK.items = items; BK.i = 0;
+  bar.hidden = false; document.body.classList.add('has-breaking');
+  bkRender();
+}
+function bkItem(i, copy) {
+  const story = i.sid && byId.get(i.sid);
+  const href = story ? storyLink(i.sid) : i.cve ? `${location.pathname}#${i.cve}` : i.u || '#';
+  const data = story ? ` data-story="${esc(i.sid)}"` : i.cve ? ` data-cve="${esc(i.cve)}"` : '';
+  const ago = i.d ? ` <span class="bk-ago">${fmtAgo(i.d)}</span>` : '';
+  return `<li><a href="${url(href)}"${data}${story || i.cve ? '' : ' target="_blank" rel="noopener"'}${copy ? ' tabindex="-1"' : ''}><span class="bk-k bk-${i.k}">${BK_KIND[i.k]}</span>${i.tp && i.tp !== $('#breaking .bk-topic')?.textContent ? `<span class="bk-tp" translate="no">${esc(i.tp)}</span>` : ''}<span class="bk-t">${esc(i.t)}</span>${ago}</a></li>`;
+}
+function bkRender() {
+  const bar = $('#breaking'); if (!bar || bar.hidden) return;
+  const list = $('.bk-list', bar), still = BK.still.matches;
+  bar.classList.toggle('still', still);
+  clearInterval(BK.timer);
+  if (still) bkShow();
+  else {
+    // Two copies side by side make a seamless loop; the copy is hidden from screen readers and Tab.
+    list.innerHTML = BK.items.map(i => bkItem(i)).join('') + `<li class="bk-sep" aria-hidden="true"></li>`;
+    list.insertAdjacentHTML('beforeend', `<li class="bk-copy" aria-hidden="true"><ul>${BK.items.map(i => bkItem(i, true)).join('')}<li class="bk-sep"></li></ul></li>`);
+    requestAnimationFrame(() => { const w = list.scrollWidth / 2; list.style.setProperty('--bk-dur', `${Math.max(30, Math.round(w / 70))}s`); });
+  }
+  bkState();
+}
+function bkShow() {
+  const list = $('#breaking .bk-list'); if (!list) return;
+  list.innerHTML = bkItem(BK.items[BK.i]);
+  list.setAttribute('aria-label', `${BK.i + 1} of ${BK.items.length}`);
+}
+function bkState() {
+  const bar = $('#breaking'); if (!bar) return;
+  bar.classList.toggle('paused', BK.paused);
+  const p = $('[data-bk="pause"]', bar);
+  p.setAttribute('aria-pressed', BK.paused); p.textContent = BK.paused ? '▶' : '❚❚';
+  p.setAttribute('aria-label', BK.paused ? 'Play the ticker' : 'Pause the ticker'); p.title = p.getAttribute('aria-label');
+  clearInterval(BK.timer);
+  // One-at-a-time mode moves on every 7 seconds unless paused, hovered or focused.
+  if (BK.still.matches && !BK.paused) BK.timer = setInterval(() => { if (bar.matches(':hover, :focus-within') || document.hidden) return; BK.i = (BK.i + 1) % BK.items.length; bkShow(); }, 7000);
+}
+
 // ---------- auto refresh ----------
 async function checkForUpdates() {
   try {
@@ -2350,6 +2427,7 @@ async function checkForUpdates() {
     if (v ? v.generated === D.news.generated : (await getJSON('news.json', true)).generated === D.news.generated) return;
     const oldNews = D.news, oldCves = D.cves, oldRw = D.rw;
     await loadAll(true); await D.rest;   // data is swapped now; the view refreshes when convenient
+    initTicker(true);
     const oldIds = new Set(oldNews.stories.map(s => s.id));
     const fresh = D.news.stories.filter(s => !oldIds.has(s.id) && !s.b && !s.so).length;
     notifyChanges(oldNews, oldCves, oldRw); syncSwState(); updateStatus();
@@ -2387,6 +2465,7 @@ function updateStatus() {
   catch (e) { $('#view').innerHTML = `<div class="empty">Couldn't load the news data (${esc(e.message)}). If you're running this yourself, run <code>node build.js</code> first.</div>`; return; }
   try { D.otd = await (await fetch('onthisday.json')).json(); } catch {}
   render(); updateStatus(); checkPulse();
+  initTicker();
   // The rest of the data arrives in the background; refresh the view once, unless the reader is busy.
   D.rest.then(() => { if (!document.activeElement?.matches('input') && !$('#drawer-root').innerHTML) render(); updateStatus(); });
   const m = location.hash.match(/^#(CVE-\d{4}-\d+)$/i); if (m) openCve(m[1]);
