@@ -2,7 +2,7 @@
 // whose leaders were charged in 2024) still gets a useful page. From the MISP threat-actor galaxy
 // (github.com/MISP/misp-galaxy, CC0): description, suspected sponsor, victim countries, target sectors,
 // kinds of attacks and references. Matched to actors.js by name and aliases. Downloaded at most once a
-// week into cache/actor-profiles.json; a failed download keeps the last copy.
+// week into cache/misp-actors.json; a failed download keeps the last copy.
 // Run on its own with `node profiles.js "Anonymous Sudan"` to print one profile.
 
 import fs from 'node:fs/promises';
@@ -43,22 +43,30 @@ export function buildProfiles(galaxy, actors = ACTOR_INFO) {
   return out;
 }
 
-export async function loadProfiles({ root, log = () => {}, now = Date.now() }) {
-  const file = path.join(root, 'cache', 'actor-profiles.json');
+// The MISP galaxy, trimmed to the fields used here (about 1,100 groups), cached for a week.
+export async function loadGalaxy({ root, log = () => {}, now = Date.now() }) {
+  const file = path.join(root, 'cache', 'misp-actors.json');
   let cache = null;
   try { cache = JSON.parse(await fs.readFile(file, 'utf8')); } catch {}
-  if (cache && now - (cache.ck || 0) < 7 * DAY && Object.keys(cache.p || {}).length) return cache.p;
+  if (cache && now - (cache.ck || 0) < 7 * DAY && cache.values?.length) return cache;
   try {
     const r = await fetch(URL, { headers: { 'user-agent': 'ThreatRecap/1.0 (+https://threatrecap.com/)' }, signal: AbortSignal.timeout(120000) });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    cache = { ck: now, p: buildProfiles(await r.json()) };
+    const g = await r.json();
+    const keep = ['synonyms', 'country', 'cfr-suspected-state-sponsor', 'cfr-suspected-victims', 'suspected-victims', 'cfr-target-category', 'targeted-sector', 'cfr-type-of-incident', 'motive', 'since', 'refs'];
+    cache = { ck: now, values: (g.values || []).map(v => ({ value: v.value, description: v.description || '', meta: Object.fromEntries(keep.filter(k => v.meta?.[k]).map(k => [k, v.meta[k]])) })) };
     await fs.writeFile(file, JSON.stringify(cache));
-    log(`Actor profiles: ${Object.keys(cache.p).length} of ${ACTOR_INFO.length} actors found in the MISP galaxy`);
+    log(`MISP threat-actor galaxy: ${cache.values.length} groups`);
   } catch (e) {
-    log('Actor profiles download failed, keeping the last copy:', e.message);
+    log('MISP threat-actor galaxy download failed, keeping the last copy:', e.message);
     if (cache) { cache.ck = now - 6 * DAY; await fs.writeFile(file, JSON.stringify(cache)).catch(() => {}); }
   }
-  return cache?.p || {};
+  return cache || { values: [] };
+}
+
+export async function loadProfiles({ root, log, now, galaxy }) {
+  galaxy ||= await loadGalaxy({ root, log, now });
+  return buildProfiles(galaxy, ACTOR_INFO);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

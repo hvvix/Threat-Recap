@@ -72,6 +72,18 @@ export const MALWARE = [
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // \b does not work next to "$" or ")", so use look-arounds on word characters instead.
 export const aliasRegex = aliases => new RegExp(`(?<![\\w-])(?:${aliases.map(a => escapeRe(a).replace(/ /g, '[ -]?')).join('|')})(?![\\w-])`, 'i');
-export const ACTORS = ACTOR_INFO.map(a => [a.name, aliasRegex(a.aliases)]);
+// Names that are ordinary words ("Silence", "Leviathan") only count next to a word that says it is a group.
+const CONTEXT = '(?:group|APT|hackers?|hacking group|threat (?:actor|group)s?|gang|crew|operators?|campaigns?|espionage|cyber ?spies|actors?)';
+export const contextRegex = names => new RegExp(`(?<![\\w-])(?:${names.map(escapeRe).join('|')})(?=[ -]${CONTEXT}\\b)|(?<=\\b${CONTEXT} )(?:${names.map(escapeRe).join('|')})(?![\\w-])`, 'i');
+export const matcher = a => {
+  const plain = aliasRegex(a.aliases), ctx = a.ctx?.length ? contextRegex(a.ctx) : null;
+  return a.aliases.length ? (ctx ? { test: t => plain.test(t) || ctx.test(t) } : plain) : ctx;
+};
+export const ACTORS = ACTOR_INFO.map(a => [a.name, matcher(a)]);
+// More groups found at build time (actors-auto.js: MITRE ATT&CK, MISP). Added in place so every module
+// that imported ACTOR_INFO / ACTORS sees them.
+export function addActors(list) {
+  for (const a of list) { ACTOR_INFO.push(a); ACTORS.push([a.name, matcher(a)]); }
+}
 export const MALWARE_RE = MALWARE.map(([name, names]) => [name, aliasRegex(names)]);
 export const slug = s => s.toLowerCase().replace(/\$/g, 's').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');

@@ -28,7 +28,8 @@ import { fetchGhsaRecent, buildTech, cpeNames, TECH_DAYS } from './tech.js';
 import { loadDetections, detectionsFor } from './detect.js';
 import { loadAttack } from './attack.js';
 import { applyCsp } from './csp.js';
-import { loadProfiles } from './profiles.js';
+import { loadProfiles, loadGalaxy } from './profiles.js';
+import { applyAutoActors } from './actors-auto.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(ROOT, 'public', 'data');
@@ -718,6 +719,15 @@ async function main() {
   log(`Preview images: looked up ${needImg.length}; ${Object.values(store).filter(i => i.img).length} items have one`);
   await writeJSON(path.join(CACHE, 'items.json'), store);
 
+  // 4. More threat actors (all MITRE ATT&CK groups, MISP groups seen in the news), then tag + cluster
+  let attack = null, galaxy = null;
+  try { attack = await loadAttack({ root: ROOT, log }); } catch (e) { log('MITRE ATT&CK failed:', e.message); }
+  try { galaxy = await loadGalaxy({ root: ROOT, log }); } catch (e) { log('MISP galaxy failed:', e.message); }
+  try {
+    const docs = Object.values(store).map(it => `${it.title} ${it.summary || ''}`);
+    for (const f of await fs.readdir(path.join(CACHE, 'archive')).catch(() => [])) if (/^(live-)?news-\d{4}-\d{2}\.json$/.test(f)) for (const x of await readJSON(path.join(CACHE, 'archive', f), [])) docs.push(`${x.t} ${x.x || ''}`);
+    applyAutoActors({ attack, galaxy, docs, log });
+  } catch (e) { log('More threat actors failed:', e.message); }
   // 4. Tag + cluster
   const srcByName = Object.fromEntries(sources.map(s => [s.name, s]));
   const items = Object.values(store).filter(it => !NOISE.test(it.title)).map(it => ({ ...it, ...analyse(it, srcByName[it.source] || { cat: it.cat }, kev, now) }));
@@ -941,11 +951,9 @@ async function main() {
   await writeJSON(path.join(CACHE, 'feed-status.json'), { generated, sources: status.map(s => ({ n: s.n, ok: s.ok, err: s.err, fb: s.fb })) });
   try { const t = await writeArchive({ root: ROOT, items, recent, kevList, ransomwareYear: ransomware?.year, hibpAll, sources, clip }); log(`Archive: ${t.news} news items, ${t.cves} CVEs, ${t.rw} ransomware claims, ${t.kev} KEV, ${t.hibp} HIBP this year`); } catch (e) { log('Archive failed:', e.message); }
   await writeDigestPage({ stories: stories.filter(s => !s.so), kevList, info, epss, ransomware }); // after the archive: the monthly recap reads it
-  let attack = null;
   let profiles = {};
-  try { profiles = await loadProfiles({ root: ROOT, log }); } catch (e) { log('Actor profiles failed:', e.message); }
-  try { attack = await loadAttack({ root: ROOT, log }); } catch (e) { log('MITRE ATT&CK failed:', e.message); }
-  const pages = await writeSite({ root: ROOT, stories, kevList, info, epss, poc, ransomware, incidents, attack, profiles, siteUrl: process.env.SITE_URL || '' });
+  try { profiles = await loadProfiles({ root: ROOT, log, galaxy: galaxy || undefined }); } catch (e) { log('Actor profiles failed:', e.message); }
+  const pages = await writeSite({ root: ROOT, stories, kevList, info, epss, poc, ransomware, incidents, attack, profiles, iocs: iocOut, siteUrl: process.env.SITE_URL || '' });
   log(`Static pages: ${pages}`);
   try { const n = await applyCsp(path.join(ROOT, 'public'), { pushApi: process.env.PUSH_API || '' }); log(`Security headers: CSP on ${n} changed pages`); } catch (e) { log('CSP failed:', e.message); }
   log(`Done in ${((Date.now() - t0) / 1000).toFixed(1)}s`);

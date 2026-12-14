@@ -4,7 +4,8 @@
 //   public/sitemap.xml, public/robots.txt
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { ACTOR_INFO, slug } from './actors.js';
+import { ACTOR_INFO, ACTORS, slug } from './actors.js';
+import { TIMELINES } from './actor-timelines.js';
 import { VENDORS, TAG_LABELS } from './taxonomy.js';
 import { CATEGORIES, PRODUCTS } from './topics.js';
 import { TACTICS } from './attack.js';
@@ -88,6 +89,43 @@ function mitreTechniques(a, attack, att) {
     `<a class="chip attack${inNews.has(id.split('.')[0]) ? ' hot' : ''}" href="https://attack.mitre.org/techniques/${id.replace('.', '/')}/" rel="noopener" title="${esc(id)}">${esc(name)}</a>`).join('')}</div></td></tr>`).join('');
   return `<div class="panel"><h2>Known techniques (MITRE ATT&amp;CK)</h2><p class="desc">${g.t.length} techniques that <a href="https://attack.mitre.org/groups/${esc(a.mitre)}/" rel="noopener">MITRE ATT&amp;CK</a> has documented for ${esc(g.name)} from public reporting.${inNews.size ? ' Highlighted: also seen in this month’s news about the group.' : ''}</p><div class="table-wrap"><table class="ttp"><tbody>${rows}</tbody></table></div></div>`;
 }
+// Malware and tools MITRE ATT&CK links to the group.
+function mitreSoftware(a, attack) {
+  const sw = a.mitre && attack?.groups?.[a.mitre]?.sw; if (!sw?.length) return '';
+  const chips = kind => sw.filter(x => x[2] === kind).map(([id, name]) => `<a class="chip" href="https://attack.mitre.org/software/${esc(id)}/" rel="noopener">${esc(name)}</a>`).join('');
+  const mw = chips('malware'), tl = chips('tool');
+  return `<div class="panel"><h2>Malware and tools it uses</h2><p class="desc">${sw.length} pieces of software <a href="https://attack.mitre.org/groups/${esc(a.mitre)}/" rel="noopener">MITRE ATT&amp;CK</a> links to ${esc(a.name)} from public reporting.</p>
+${mw ? `<h3>Malware</h3><div class="chips">${mw}</div>` : ''}${tl ? `<h3>Tools</h3><div class="chips">${tl}</div>` : ''}</div>`;
+}
+
+// Milestones: hand-picked advisories, charges and takedowns (actor-timelines.js) plus the campaigns
+// MITRE ATT&CK documents for the group, newest first.
+function actorMilestones(a, attack) {
+  const g = a.mitre && attack?.groups?.[a.mitre];
+  const rows = [
+    ...(TIMELINES[a.name] || []).map(([d, text, u]) => ({ d, when: day(Date.parse(d + 'T12:00:00Z')), text: esc(text), src: `<a href="${esc(u)}" rel="noopener">${esc(hostOf(u))}</a>` })),
+    ...(g?.c || []).map(c => ({ d: c.last || c.first || '', when: [c.first, c.last].filter(Boolean).map(monthLabelLong).filter((x, i, arr) => arr.indexOf(x) === i).join(' – '),
+      text: `<strong>${esc(c.name)}</strong>${c.d ? `: ${esc(clipText(c.d.replace(new RegExp(`^${escRe(c.name)} (was|is) `), ''), 260))}` : ''}`, src: `<a href="https://attack.mitre.org/campaigns/${esc(c.id)}/" rel="noopener">MITRE ${esc(c.id)}</a>` })),
+  ].filter(r => r.d).sort((x, y) => y.d.localeCompare(x.d));
+  if (!rows.length) return '';
+  return `<div class="panel"><h2>Known operations and milestones</h2><p class="desc">Major campaigns, government advisories, charges and takedowns, each with its source.</p>
+<ul class="milestones">${rows.map(r => `<li><span class="when">${r.when}</span><span class="what">${r.text} <span class="muted">— ${r.src}</span></span></li>`).join('')}</ul></div>`;
+}
+const monthLabelLong = m => /^\d{4}-\d{2}$/.test(m) ? new Date(m + '-01T00:00:00Z').toLocaleString('en', { month: 'short', year: 'numeric', timeZone: 'UTC' }) : m;
+const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
+
+// Indicators of compromise (hashes, IPs, domains, URLs) found in recent reports about the actor.
+function actorIocs(list, iocs) {
+  const rows = list.filter(s => iocs[s.id]).slice(0, 12);
+  if (!rows.length) return '';
+  const total = { h: 0, ip: 0, d: 0, u: 0 };
+  for (const s of rows) for (const k of Object.keys(total)) total[k] += iocs[s.id][k]?.length || 0;
+  const label = { h: 'file hashes', ip: 'IP addresses', d: 'domains', u: 'URLs' };
+  const sum = o => Object.keys(label).filter(k => o[k]?.length ?? o[k]).map(k => `${o[k]?.length ?? o[k]} ${label[k]}`).join(', ');
+  return `<div class="panel"><h2>Indicators of compromise in recent reports</h2><p class="desc">${sum(total)} published in ${rows.length} ${rows.length === 1 ? 'report' : 'reports'} from the last 30 days. Open a report for the full list.</p>
+<ul class="rel">${rows.map(s => `<li><a href="${esc(iocs[s.id].src || s.u)}" rel="noopener">${esc(s.t)}</a> <span class="muted">— ${sum(iocs[s.id])}</span></li>`).join('')}</ul></div>`;
+}
 const readJSON = async (f, d) => { try { return JSON.parse(await fs.readFile(f, 'utf8')); } catch { return d; } };
 const urlKey = u => String(u).replace(/^https?:\/\/(www\.)?/i, '').replace(/[?#].*$/, '').replace(/\/$/, '').toLowerCase();
 const clip155 = s => s.length > 155 ? s.slice(0, 154).replace(/\s+\S*$/, '') + '…' : s;
@@ -100,8 +138,13 @@ async function loadHistory(root, now) {
   let files = []; try { files = await fs.readdir(dir); } catch { return []; }
   for (const f of files) {
     const m = f.match(/^(?:live-)?news-(\d{4}-\d{2})\.json$/); if (!m || !keep.has(m[1])) continue;
-    for (const x of await readJSON(path.join(dir, f), [])) if (x?.u && x.d > since) seen.set(urlKey(x.u), { t: x.t, u: x.u, s: x.s, d: x.d, ac: x.ac || [], ve: x.ve || [] });
+    for (const x of await readJSON(path.join(dir, f), [])) if (x?.u && x.d > since) seen.set(urlKey(x.u), { t: x.t, u: x.u, s: x.s, d: x.d, x: x.x || '', ac: x.ac || [], ve: x.ve || [] });
   }
+  // Actors added automatically (from MITRE ATT&CK and MISP) are newer than most archived items,
+  // so look for them again in the archived headline and summary.
+  const auto = new Set(ACTOR_INFO.filter(a => a.auto).map(a => a.name));
+  const re = ACTORS.filter(([n]) => auto.has(n));
+  for (const h of seen.values()) { const text = `${h.t} ${h.x}`; for (const [n, r] of re) if (!h.ac.includes(n) && r.test(text)) h.ac.push(n); delete h.x; }
   return [...seen.values()].sort((a, b) => b.d - a.d);
 }
 
@@ -166,7 +209,7 @@ ${rows.map((x, i) => `<tr><td class="num"><b>${i + 1}</b></td><td class="nowrap"
 </tbody></table></div></div>`;
 }
 
-export async function writeSite({ root, stories, kevList, info, epss = {}, poc = {}, ransomware, incidents = [], attack = null, profiles = {}, siteUrl = '' }) {
+export async function writeSite({ root, stories, kevList, info, epss = {}, poc = {}, ransomware, incidents = [], attack = null, profiles = {}, iocs = {}, siteUrl = '' }) {
   const pub = path.join(root, 'public'); const now = Date.now();
   const base = siteUrl ? siteUrl.replace(/\/$/, '') + '/' : '';
   const urls = [''], lastmod = { '': now };
@@ -230,7 +273,10 @@ ${vendY.length ? `<div class="panel"><h2>Vendors in these stories</h2>${linkChip
 ${peers.length ? `<div class="panel"><h2>Often reported with</h2>${linkChips(peers, x => `${slug(x)}.html`)}</div>` : ''}
 ${mw.length ? `<div class="panel"><h2>Malware &amp; tools</h2>${barsHtml(mw)}</div>` : ''}
 ${att.length ? `<div class="panel"><h2>Likely ATT&amp;CK techniques</h2><div class="chips">${att.map(([t]) => `<a class="chip attack" href="https://attack.mitre.org/techniques/${t.replace('.', '/')}/" rel="noopener">${t}</a>`).join('')}</div><p class="desc">Keyword guesses from headlines, not confirmed attributions.</p></div>` : ''}</div>
+${actorMilestones(a, attack)}
 ${mitreTechniques(a, attack, att)}
+${mitreSoftware(a, attack)}
+${actorIocs(list, iocs)}
 <div class="panel"><h2>Timeline (last 30 days)</h2>${list.length ? `<ul class="rel">${list.map(storyLi).join('')}</ul>` : '<p class="muted">No stories in the last 30 days.</p>'}</div>
 ${earlier.length ? `<div class="panel"><h2>Earlier coverage</h2><ul class="rel">${earlier.slice(0, 40).map(histLi).join('')}</ul></div>` : ''}` }));
     addUrl(`actors/${sl}.html`, last);
