@@ -24,6 +24,7 @@ import { catRegex, PRODUCTS } from './topics.js';
 import { buildRadar } from './radar.js';
 import { buildAbuse } from './abusech.js';
 import { buildTicker } from './ticker.js';
+import { fetchGhsaRecent, buildTech, cpeNames, TECH_DAYS } from './tech.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(ROOT, 'public', 'data');
@@ -411,13 +412,13 @@ async function fetchNvdRecent(days) {
   const end = new Date(), start = new Date(Date.now() - days * DAY);
   const fmt = d => d.toISOString().replace('Z', '').slice(0, 23) + 'Z';
   const out = []; let idx = 0, total = Infinity;
-  while (idx < total && idx < 6000) {
+  while (idx < total && idx < 10000) {
     const u = `https://services.nvd.nist.gov/rest/json/cves/2.0?pubStartDate=${fmt(start)}&pubEndDate=${fmt(end)}&resultsPerPage=2000&startIndex=${idx}&noRejected`;
     const j = await fetchJSON(u, { headers: NVD_KEY ? { apiKey: NVD_KEY } : {} });
     total = j.totalResults;
     for (const { cve } of j.vulnerabilities) {
       const desc = (cve.descriptions.find(d => d.lang === 'en') || {}).value || '';
-      out.push({ id: cve.id, p: Date.parse(cve.published + 'Z'), x: clip(desc, 320), sc: nvdCvss(cve.metrics), cwe: cve.weaknesses?.[0]?.description?.[0]?.value });
+      out.push({ id: cve.id, p: Date.parse(cve.published + 'Z'), x: clip(desc, 320), sc: nvdCvss(cve.metrics), cwe: cve.weaknesses?.[0]?.description?.[0]?.value, cp: cpeNames(cve) });
     }
     idx += 2000; if (idx < total) await sleep(NVD_KEY ? 1000 : 6500);
   }
@@ -728,8 +729,16 @@ async function main() {
   }
 
   // 5. CVE data
-  let recent = [];
-  try { recent = await fetchNvdRecent(4); log(`NVD recent: ${recent.length}`); } catch (e) { log('NVD recent failed:', e.message); }
+  // A week of new CVEs for "By technology"; the rest of the build (Newly published, lookups) uses the last 4 days.
+  let recentWeek = [];
+  try { recentWeek = await fetchNvdRecent(TECH_DAYS); log(`NVD recent: ${recentWeek.length} in ${TECH_DAYS} days`); } catch (e) { log('NVD recent failed:', e.message); }
+  let recent = recentWeek.filter(r => r.p >= now - 4 * DAY);
+  let tech = null;
+  try {
+    const ghsa = await fetchGhsaRecent(fetchJSON, GH_TOKEN, log);
+    tech = buildTech({ recent: recentWeek, ghsa, now });
+    log(`By technology: ${ghsa.list.length} GitHub advisories; ${tech.cats.map(c => `${c.id} ${c.n}`).join(', ')}`);
+  } catch (e) { log('By technology failed:', e.message); }
   for (const r of recent) if (r.sc) cveCache[r.id] = { ...cveCache[r.id], sc: r.sc, x: r.x, ck: now };
   const mentioned = new Map();
   for (const s of stories) for (const c of s.cv) mentioned.set(c, (mentioned.get(c) || 0) + 1);
@@ -828,7 +837,7 @@ async function main() {
   const generated = Date.now();
   await writeJSON(path.join(OUT, 'news.json'), { generated, stories });
   await writeJSON(path.join(OUT, 'cves.json'), {
-    generated, kev: kevRecent, kevIndex, info, epss, poc, fix, ai: cveAi,
+    generated, kev: kevRecent, kevIndex, info, epss, poc, fix, ai: cveAi, ...(tech ? { tech } : {}),
     recent: recent.sort((a, b) => b.p - a.p).slice(0, 1500).map(r => ({ id: r.id, p: r.p, x: r.x, s: r.sc?.s, v: r.sc?.v, cwe: r.cwe })),
   });
   // Smaller files for a fast first load (the site fetches these first and the rest in the background;

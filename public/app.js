@@ -803,12 +803,12 @@ function cvePanelInline(id) {
 // Everything we know about one CVE, merged from KEV, CVE.org/NVD lookups and the recent-CVE feed.
 function cveInfo(id) {
   const C = D.cves;
-  const i = C.info?.[id] || {}, r = recentById.get(id) || {}, k = kevById.get(id);
-  const x = (i.x || r.x || k?.x || '').trim();
-  // Title: CISA's vulnerability name, else the CNA's title, else "Vulnerability in <product>".
-  const vp = k ? `${k.v} ${k.p}` : (i.vp || '');
-  const title = k?.n || i.t || (vp ? `Vulnerability in ${vp}` : '');
-  return { id, s: i.s ?? r.s, v: i.v ?? r.v, x, title, vp, k, kev: C.kevIndex?.[id], e: C.epss?.[id], p: C.poc?.[id], pub: r.p || i.p, cwe: r.cwe };
+  const i = C.info?.[id] || {}, r = recentById.get(id) || {}, k = kevById.get(id), t = C.tech?.i?.[id] || {};
+  const x = (i.x || r.x || k?.x || t.x || '').trim();
+  // Title: CISA's vulnerability name, else the CNA's or GitHub's title, else "Vulnerability in <product>".
+  const vp = k ? `${k.v} ${k.p}` : (i.vp || t.vp || '');
+  const title = k?.n || i.t || t.t || (vp ? `Vulnerability in ${vp}` : '');
+  return { id, s: i.s ?? r.s ?? t.s, v: i.v ?? r.v ?? t.v, x, title, vp, k, kev: C.kevIndex?.[id], e: C.epss?.[id], p: C.poc?.[id], pub: r.p || i.p || t.p, cwe: r.cwe, u: t.u };
 }
 // Short summary: the first one or two sentences of the official description.
 function cveSummary(x, max = 260) {
@@ -822,8 +822,18 @@ function cveSummary(x, max = 260) {
   return out.length > max + 60 ? out.slice(0, max).replace(/\s+\S*$/, '') + '…' : out;
 }
 const sevLabel = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low', NONE: 'None' };
-function cveRow(id, { rank, why, side = '', mine = false, terms = [] } = {}) {
+// How many news stories and advisories mention a CVE (each outlet covering a story counts once).
+const cveMentionCount = id => (cveMentions.get(id) || []).reduce((a, s) => a + (s.b ? 1 : s.r.length + 1), 0);
+// Does a CVE affect a vendor or keyword from Settings > Your stack?
+function cveMine(id) {
+  const st = settings.stack; if (!st.vendors.length && !st.keywords.length) return false;
+  const c = cveInfo(id), what = `${c.vp} ${c.title}`.toLowerCase();
+  return st.vendors.some(v => what.includes(v.split(/[ /]/)[0].toLowerCase())) || st.keywords.some(w => w && `${what} ${c.x.toLowerCase()}`.includes(w.toLowerCase()));
+}
+function cveRow(id, { rank, why, side = '', mine = false, terms = [], mentions = true } = {}) {
   const c = cveInfo(id);
+  const gh = !id.startsWith('CVE-');   // a GitHub advisory without a CVE ID: links to GitHub instead of the CVE panel
+  const n = mentions ? cveMentionCount(id) : 0;
   const badges = [
     c.s != null ? `<span class="sev ${c.v}" title="CVSS base score">${c.s} ${sevLabel[c.v] || ''}</span>` : '<span class="sev NONE" title="Not scored yet">Unscored</span>',
     c.kev ? `<span class="kev" title="In CISA's Known Exploited Vulnerabilities catalog since ${c.kev}">KEV</span>` : '',
@@ -831,11 +841,14 @@ function cveRow(id, { rank, why, side = '', mine = false, terms = [] } = {}) {
     c.k?.rw ? `<span class="rwflag" title="Known to be used in ransomware campaigns">Ransomware</span>` : '',
   ].join('');
   const epss = c.e ? `<span class="metric" title="FIRST EPSS: probability of exploitation in the next 30 days (percentile ${(c.e[1] * 100).toFixed(1)})"><b>${(c.e[0] * 100).toFixed(c.e[0] < 0.1 ? 2 : 1)}%</b> EPSS</span>` : '';
+  const ment = n ? `<button class="metric mentions" data-q="${id}" title="News stories and advisories that mention ${id}. Click to see them."><b>${n}</b> mention${n > 1 ? 's' : ''}</button>` : '';
+  const idEl = gh ? (c.u ? `<a class="cr-id" href="${url(c.u)}" target="_blank" rel="noopener">${id}</a>` : `<span class="cr-id">${id}</span>`) : `<button class="cr-id" data-cve="${id}">${id}</button>`;
+  const titleEl = gh ? (c.u ? `<a class="linkish" href="${url(c.u)}" target="_blank" rel="noopener">${highlight(c.title || id, terms)}</a>` : highlight(c.title || id, terms)) : `<button class="linkish" data-cve="${id}">${highlight(c.title || id, terms)}</button>`;
   return `<article class="cve-row${mine ? ' mine' : ''}">
     ${rank ? `<div class="cr-rank">${rank}</div>` : ''}
     <div class="cr-main">
-      <div class="cr-top"><button class="cr-id" data-cve="${id}">${id}</button><span class="cr-badges">${badges}</span>${epss}${c.pub ? `<span class="cr-date" title="Published to the CVE list ${esc(fmtFull(c.pub))}">Published ${esc(fmtDate(c.pub))}</span>` : ''}</div>
-      <h3 class="cr-title"><button class="linkish" data-cve="${id}">${highlight(c.title || id, terms)}</button></h3>
+      <div class="cr-top">${idEl}<span class="cr-badges">${badges}</span>${epss}${ment}${c.pub ? `<span class="cr-date" title="Published to the CVE list ${esc(fmtFull(c.pub))}">Published ${esc(fmtDate(c.pub))}</span>` : ''}</div>
+      <h3 class="cr-title">${titleEl}</h3>
       ${c.vp && c.title && !c.title.includes(c.vp.split(' ')[0]) ? `<div class="cr-affects">${esc(c.vp)}</div>` : ''}
       <p class="cr-sum">${highlight(cveSummary(c.x), terms)}</p>
       ${aiLine(id)}${fixLine(id)}${pocLine(id)}
@@ -848,8 +861,11 @@ function renderCves() {
   const sub = state.sub.cves;
   const q = state.q.trim().toLowerCase();
   const terms = parseQuery(state.q);
-  const subs = [['patch', 'Patch first'], ['news', 'In the news'], ['kev', 'Actively exploited'], ['exploits', 'New exploits'], ['new', 'Newly published'], ['stories', 'Vulnerability stories']];
+  const subs = [['patch', 'Patch first'], ['act', 'Critical or exploited'], ['news', 'In the news'], ['kev', 'Actively exploited'], ['exploits', 'New exploits'], ['new', 'Newly published'], ['tech', 'By technology'], ['stories', 'Vulnerability stories']];
   const text = id => { const c = cveInfo(id); return `${id} ${c.title} ${c.vp} ${c.x}`.toLowerCase(); };
+  const order = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
+  const sevOk = id => { const v = cveInfo(id).v; return state.sevFilter === 'CRITICAL' ? v === 'CRITICAL' : state.sevFilter === 'HIGH+' ? order[v] >= 3 : true; };
+  const sevBar = n => `<div class="toolbar"><div class="seg" role="group" aria-label="Severity">${[['CRITICAL', 'Critical'], ['HIGH+', 'High and critical'], ['ALL', 'All']].map(([v, l]) => `<button data-sev="${v}" aria-pressed="${state.sevFilter === v}">${l}</button>`).join('')}</div><span class="spacer"></span><span class="muted">${n.toLocaleString()} CVEs</span></div>`;
   let body = '';
   const hasPoc = id => { const p = D.cves.poc?.[id]; return !!(p && (p.n || p.edb)); };
   const pocFilter = `<label class="poc-toggle"><input type="checkbox" id="cve-poc" ${state.cvePoc ? 'checked' : ''}> Only CVEs with public exploit code</label>`;
@@ -863,6 +879,42 @@ function renderCves() {
     if (q) rows = rows.filter(r => `${text(r.id)} ${r.top.map(t => t.n + ' ' + t.d).join(' ')}`.toLowerCase().includes(q));
     body = `<p class="lede">Public proof-of-concept code on GitHub for CVEs in the news, the KEV list or rated critical, newest first. A fresh public exploit often means mass exploitation is days away. Data from <a href="https://github.com/nomi-sec/PoC-in-GitHub" target="_blank" rel="noopener">PoC-in-GitHub</a>; treat exploit repositories as untrusted code.</p>` +
       list(rows.slice(0, 120).map(r => { const t = r.top[0]; return cveRow(r.id, { terms, side: `<div class="cr-when" title="${esc(fmtFull(r.first))}">First exploit ${fmtAgo(r.first)}</div><div class="cr-stat"><b>${r.n}</b> repositor${r.n === 1 ? 'y' : 'ies'}</div>${t ? `<a class="cr-link" href="${url(t.u)}" target="_blank" rel="noopener" title="${esc(t.d)}">${esc(t.n)}</a><span class="muted">★ ${t.s}</span>` : ''}` }); }));
+  } else if (sub === 'act') {
+    // Act now: everything CISA confirmed as exploited in the last 14 days, plus every critical CVE published this week.
+    const now = Date.now(), seen = new Set(), rows = [];
+    for (const k of D.cves.kev || []) { const d = Date.parse(k.d + 'T12:00:00Z'); if (now - d > 14 * DAY) continue; seen.add(k.id); rows.push({ id: k.id, d, ex: 1 }); }
+    const crit = [...(D.cves.recent || []).map(r => [r.id, r.p, r.v]), ...Object.entries(D.cves.tech?.i || {}).map(([id, t]) => [id, t.p, t.v])];
+    for (const [id, p, v] of crit) if (v === 'CRITICAL' && id.startsWith('CVE-') && !seen.has(id) && now - p < 7 * DAY) { seen.add(id); rows.push({ id, d: p }); }
+    const acts = rows.filter(r => (!q || text(r.id).includes(q)) && (!state.cvePoc || hasPoc(r.id))).sort((a, b) => (b.ex || 0) - (a.ex || 0) || (b.ex ? b.d - a.d : (cveInfo(b.id).s || 0) - (cveInfo(a.id).s || 0) || b.d - a.d));
+    if (!D.cves.tech && D.partial) D.rest?.then(() => state.tab === 'cves' && state.sub.cves === 'act' && render());
+    body = `<p class="lede">What to look at first: every CVE that CISA confirmed as exploited in the last 14 days, then every CVE rated critical (CVSS 9.0 or higher) in the last 7 days.</p>` +
+      `<div class="toolbar"><span class="muted">${acts.filter(r => r.ex).length} exploited · ${acts.filter(r => !r.ex).length} critical</span></div>` +
+      list(acts.slice(0, 150).map(r => cveRow(r.id, { terms, mine: cveMine(r.id), side: r.ex
+        ? `<div class="cr-stat"><span class="why crit">Exploited</span></div><div class="cr-when">Added to KEV ${new Date(r.d).toLocaleDateString(LOC, { month: 'short', day: 'numeric' })}</div>`
+        : `<div class="cr-stat"><span class="why high">Critical</span></div><div class="cr-when">Published ${fmtAgo(r.d)}</div>` })));
+  } else if (sub === 'tech') {
+    const T = D.cves.tech;
+    if (!T) {
+      if (D.partial) D.rest?.then(() => state.tab === 'cves' && state.sub.cves === 'tech' && render());
+      body = `<div class="empty">${D.partial ? 'Loading…' : 'No data yet. The next update adds it.'}</div>`;
+    } else {
+      const cat = T.cats.find(c => c.id === state.techCat);
+      const count = c => `${c.n}${c.more ? '+' : ''}`;
+      const clip70 = t => t.length > 70 ? t.slice(0, 70).replace(/\s+\S*$/, '') + '…' : t;
+      if (!cat) {
+        const cards = T.cats.filter(c => c.n).sort((a, b) => b.n - a.n).map(c => {
+          const top = c.ids.filter(id => order[cveInfo(id).v] >= 3).slice(0, 3);
+          const mine = c.ids.some(cveMine);
+          return `<button class="tech-card${mine ? ' mine' : ''}" data-tech="${c.id}"><span class="tc-name">${esc(c.label)}</span><span class="tc-n"><b>${count(c)}</b> in ${T.days} days</span>
+            <ul>${(top.length ? top : c.ids.slice(0, 3)).map(id => { const i = cveInfo(id); return `<li><span class="sev ${i.v || 'NONE'}">${i.s ?? '–'}</span> ${esc(clip70(i.title || i.vp || i.x || id))}</li>`; }).join('')}</ul></button>`;
+        }).join('');
+        body = `<p class="lede">New CVEs and GitHub security advisories from the last ${T.days} days, grouped by the technology they affect. The grouping goes by product names and keywords, so a CVE can appear in two groups, and some are in none.${settings.stack.vendors.length || settings.stack.keywords.length ? ' Groups with a CVE for your stack are marked.' : ''}</p><div class="tech-grid">${cards}</div>`;
+      } else {
+        let ids = cat.ids.filter(id => sevOk(id) && (!q || text(id).includes(q)) && (!state.cvePoc || hasPoc(id)));
+        body = `<p class="lede"><button class="linkish" data-tech="">← All technologies</button> · <b>${esc(cat.label)}</b>: ${count(cat)} new CVEs and advisories in the last ${T.days} days${cat.n > cat.ids.length ? `, newest ${cat.ids.length} shown` : ''}.</p>` + sevBar(ids.length) +
+          list(ids.map(id => cveRow(id, { terms, mine: cveMine(id), side: `<div class="cr-when">Published ${fmtAgo(cveInfo(id).pub)}</div>${id.startsWith('CVE-') ? '' : '<div class="cr-stat">GitHub advisory</div>'}` })));
+      }
+    }
   } else if (sub === 'news') {
     const since = Date.now() - state.range * DAY;
     let rows = [...cveMentions.entries()].map(([id, l]) => ({ id, list: l.filter(s => s.d >= since) })).filter(r => r.list.length);
@@ -871,7 +923,7 @@ function renderCves() {
     if (state.cvePoc) rows = rows.filter(r => hasPoc(r.id));
     rows.sort((a, b) => b.n - a.n || b.last - a.last);
     body = `<p class="lede">CVEs mentioned in news and advisories, ranked by how many outlets covered them.</p>` + toolbar(rows.length, { sort: false }).replace(/stories?</, 'CVEs<') +
-      list(rows.slice(0, 150).map(r => { const s = r.list.slice().sort((a, b) => b.d - a.d)[0]; return cveRow(r.id, { terms, side: `<div class="cr-stat"><b>${r.n}</b> mention${r.n > 1 ? 's' : ''}</div><div class="cr-when">Latest ${fmtAgo(r.last)}</div><a class="cr-link" href="${url(s.u)}" target="_blank" rel="noopener">${esc(s.t)}</a>` }); }));
+      list(rows.slice(0, 150).map(r => { const s = r.list.slice().sort((a, b) => b.d - a.d)[0]; return cveRow(r.id, { terms, mentions: false, side: `<div class="cr-stat"><b>${r.n}</b> mention${r.n > 1 ? 's' : ''}</div><div class="cr-when">Latest ${fmtAgo(r.last)}</div><a class="cr-link" href="${url(s.u)}" target="_blank" rel="noopener">${esc(s.t)}</a>` }); }));
   } else if (sub === 'kev') {
     let rows = D.cves.kev || [];
     if (q) rows = rows.filter(k => text(k.id).includes(q));
@@ -879,7 +931,6 @@ function renderCves() {
     body = `<p class="lede">The newest entries in CISA's <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener">Known Exploited Vulnerabilities catalog</a>: confirmed exploitation in the wild. These should be patched first.</p>` +
       list(rows.map(k => cveRow(k.id, { terms, side: `<div class="cr-when">Added ${new Date(k.d + 'T12:00:00Z').toLocaleDateString(LOC, { month: 'short', day: 'numeric', year: 'numeric' })}</div><div class="cr-stat">US federal deadline <b>${new Date(k.due + 'T12:00:00Z').toLocaleDateString(LOC, { month: 'short', day: 'numeric' })}</b></div>` })));
   } else if (sub === 'new') {
-    const order = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
     let rows = D.cves.recent || [];
     if (state.sevFilter === 'CRITICAL') rows = rows.filter(r => r.v === 'CRITICAL');
     else if (state.sevFilter === 'HIGH+') rows = rows.filter(r => order[r.v] >= 3);
@@ -2245,7 +2296,8 @@ document.addEventListener('click', e => {
   if (el.id === 'clear-search') { setQuery(''); return; }
   if (d.sort) { state.sort = d.sort; state.shown = PAGE; return render(); }
   if (d.sev) { state.sevFilter = d.sev; return render(); }
-  if (d.subCves) { state.sub.cves = d.subCves; return render(); }
+  if (d.subCves) { state.sub.cves = d.subCves; if (d.subCves !== 'tech') state.techCat = ''; return render(); }
+  if (d.tech !== undefined) { state.techCat = d.tech; render(); return window.scrollTo({ top: 0 }); }
   if (d.subRw) { state.sub.ransomware = d.subRw; return render(); }
   if (d.rwMore !== undefined) { state.rwShown += 100; const y = scrollY; render(); scrollTo({ top: y }); return; }
   if (d.subTopics) { state.sub.topics = d.subTopics; return render(); }

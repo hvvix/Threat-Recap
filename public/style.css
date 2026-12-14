@@ -377,6 +377,21 @@ tr.mine-row td:first-child { box-shadow: inset 3px 0 var(--accent); }
 .cr-badges { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .metric { font: 500 12px var(--mono); color: var(--muted); }
 .metric b { color: var(--text); font-weight: 600; }
+.metric.mentions { all: unset; font: 500 12px var(--mono); color: var(--muted); cursor: pointer; }
+.metric.mentions:hover, .metric.mentions:hover b { color: var(--accent); }
+a.cr-id { text-decoration: none; }
+/* CVEs > By technology */
+.tech-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.tech-card { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); position: relative; }
+.tech-card:hover, .tech-card:focus-visible { border-color: var(--line-strong); }
+.tech-card:hover .tc-name { color: var(--accent); }
+.tech-card.mine { border-inline-start: 3px solid var(--accent); }
+.tc-name { font: 600 16px var(--serif); color: var(--text); }
+.tc-n { font: 500 12px var(--mono); color: var(--muted); }
+.tc-n b { color: var(--text); font-size: 15px; }
+.tech-card ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.tech-card li { font-size: 13px; color: var(--text-2); line-height: 1.35; display: flex; gap: 8px; align-items: baseline; }
+.tech-card li .sev { flex: none; font-size: 11px; padding: 0 5px; }
 .cr-title { font: 600 19px/1.3 var(--serif); margin: 8px 0 0; letter-spacing: -.01em; }
 .cr-title .linkish { text-decoration: none; color: var(--text); }
 .cr-title .linkish:hover { color: var(--accent); }
