@@ -35,7 +35,31 @@ function weekly(stories, now) {
   return weeks;
 }
 const count = arr => { const m = {}; for (const x of arr) m[x] = (m[x] || 0) + 1; return Object.entries(m).sort((a, b) => b[1] - a[1]); };
-const rssLink = (href, up) => `<a class="chip" href="${up}${href}">RSS feed</a>`;
+// Search and RSS links are for people; nofollow keeps crawlers from spending time on ?q= URLs and XML feeds.
+const rssLink = (href, up) => `<a class="chip" href="${up}${href}" rel="nofollow">RSS feed</a>`;
+const searchLink = (q, up) => `<a class="chip" href="${up}?q=${encodeURIComponent(q)}" rel="nofollow">Search on Threat Recap</a>`;
+const MONTH = t => new Date(t).toISOString().slice(0, 7);
+const monthsBack = (now, n = 12) => { const out = [], d = new Date(now); for (let i = n - 1; i >= 0; i--) out.push(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1)).toISOString().slice(0, 7)); return out; };
+const monthLabel = m => new Date(m + '-01T00:00:00Z').toLocaleString('en', { month: 'short', year: '2-digit', timeZone: 'UTC' });
+const monthlyBars = (list, now) => { const m = {}; for (const s of list) { const k = MONTH(s.d); m[k] = (m[k] || 0) + 1; } return barsHtml(monthsBack(now).map(k => [k, m[k] || 0]), monthLabel); };
+const histLi = s => `<li><a href="${esc(s.u)}" rel="noopener">${esc(s.t)}</a> <span class="muted">— ${esc(s.s)}, ${day(s.d)}</span></li>`;
+const linkChips = (entries, href) => entries.length ? `<div class="chips">${entries.map(([n, c]) => `<a class="chip" href="${href(n)}">${esc(n)}${c ? ` <span class="muted">${c}</span>` : ''}</a>`).join('')}</div>` : '';
+const readJSON = async (f, d) => { try { return JSON.parse(await fs.readFile(f, 'utf8')); } catch { return d; } };
+const urlKey = u => String(u).replace(/^https?:\/\/(www\.)?/i, '').replace(/[?#].*$/, '').replace(/\/$/, '').toLowerCase();
+const clip155 = s => s.length > 155 ? s.slice(0, 154).replace(/\s+\S*$/, '') + '…' : s;
+
+// Past 12 months of news from the archive (cache/archive, written by archive.js and backfill.js),
+// so profile pages keep useful history once a name drops out of the 30-day window.
+async function loadHistory(root, now) {
+  const dir = path.join(root, 'cache', 'archive'), since = now - 365 * DAY, keep = new Set(monthsBack(now, 13));
+  const seen = new Map();
+  let files = []; try { files = await fs.readdir(dir); } catch { return []; }
+  for (const f of files) {
+    const m = f.match(/^(?:live-)?news-(\d{4}-\d{2})\.json$/); if (!m || !keep.has(m[1])) continue;
+    for (const x of await readJSON(path.join(dir, f), [])) if (x?.u && x.d > since) seen.set(urlKey(x.u), { t: x.t, u: x.u, s: x.s, d: x.d, ac: x.ac || [], ve: x.ve || [] });
+  }
+  return [...seen.values()].sort((a, b) => b.d - a.d);
+}
 
 function rss({ title, link, desc, items }) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0"><channel><title>${esc(title)}</title><link>${esc(link)}</link><description>${esc(desc)}</description><lastBuildDate>${new Date().toUTCString()}</lastBuildDate>
@@ -101,8 +125,16 @@ ${rows.map((x, i) => `<tr><td class="num"><b>${i + 1}</b></td><td class="nowrap"
 export async function writeSite({ root, stories, kevList, info, epss = {}, poc = {}, ransomware, incidents = [], siteUrl = '' }) {
   const pub = path.join(root, 'public'); const now = Date.now();
   const base = siteUrl ? siteUrl.replace(/\/$/, '') + '/' : '';
-  const urls = [''];
+  const urls = [''], lastmod = { '': now };
+  const addUrl = (u, t) => { urls.push(u); if (t) lastmod[u] = t; };
   const write = async (rel, content) => { const f = path.join(pub, rel); await fs.mkdir(path.dirname(f), { recursive: true }); await fs.writeFile(f, content); };
+  const history = await loadHistory(root, now);
+  const cut30 = now - 30 * DAY;
+  // Pages that must outlive the 30-day window (ransomware groups, developing stories) are remembered here,
+  // so an address that was once published keeps working instead of turning into a 404.
+  const storeFile = path.join(root, 'cache', 'site-pages.json');
+  const store = await readJSON(storeFile, {}); store.groups ||= {}; store.stories ||= {};
+  const actorNames = new Set(ACTOR_INFO.map(a => a.name)), vendorNames = new Set(VENDORS.map(([n]) => n));
   for (const dir of ['actors', 'vendors', 'groups', 'feeds', 'stories']) await fs.rm(path.join(pub, dir), { recursive: true, force: true });
   const main = stories.filter(s => !s.b && !s.so);
 
@@ -126,108 +158,202 @@ export async function writeSite({ root, stories, kevList, info, epss = {}, poc =
   const actorRows = [];
   for (const a of ACTOR_INFO) {
     const list = stories.filter(s => s.ac.includes(a.name) && !s.so);
-    actorRows.push({ a, n: list.length, last: list[0]?.d });
+    const inList = new Set(list.map(s => urlKey(s.u)));
+    const earlier = history.filter(h => h.ac.includes(a.name) && !inList.has(urlKey(h.u)) && h.d < (list.at(-1)?.d ?? now));
+    const year = [...list, ...earlier];
+    const last = list[0]?.d ?? earlier[0]?.d;
+    actorRows.push({ a, n: list.length, y: year.length, last });
     const sl = slug(a.name), up = '../';
-    const cves = count(list.flatMap(s => s.cv)).slice(0, 15), vend = count(list.flatMap(s => s.ve)).slice(0, 8), mw = count(list.flatMap(s => s.mw || [])).slice(0, 10), att = count(list.flatMap(s => s.at)).slice(0, 8);
+    const cves = count(list.flatMap(s => s.cv)).slice(0, 15), mw = count(list.flatMap(s => s.mw || [])).slice(0, 10), att = count(list.flatMap(s => s.at)).slice(0, 8);
+    const vendY = count(year.flatMap(s => s.ve).filter(v => vendorNames.has(v))).slice(0, 10);
+    const peers = count(year.flatMap(s => s.ac).filter(x => x !== a.name && actorNames.has(x))).slice(0, 8);
+    const norm = x => x.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const aka = a.aliases.filter(x => x !== a.name), akaDistinct = aka.filter(x => norm(x) !== norm(a.name));
+    const head = list[0] || earlier[0];
+    const desc = clip155(`${a.name}${akaDistinct.length ? ` (aka ${akaDistinct.slice(0, 2).join(', ')})` : ''}${a.origin ? `, ${a.origin}` : ''}: ${list.length} news ${list.length === 1 ? 'story' : 'stories'} in 30 days, ${year.length} in the past year.${head ? ` Latest: ${head.t}` : ''}`);
     await write(`feeds/actor-${sl}.xml`, rss({ title: `${a.name} · Threat Recap`, link: `${base}actors/${sl}.html`, desc: `News mentioning ${a.name}`, items: list.map(storyItem) }));
-    await write(`actors/${sl}.html`, page({ siteUrl, pathName: `actors/${sl}.html`, title: `${a.name} threat actor — latest activity`, desc: `Latest news, CVEs and techniques linked to ${a.name} (${a.aliases.slice(1, 4).join(', ')}).`, body: `
+    await write(`actors/${sl}.html`, page({ siteUrl, pathName: `actors/${sl}.html`, title: `${a.name}${akaDistinct[0] ? ` (${akaDistinct[0]})` : ''} threat actor — news, CVEs & activity`, desc, body: `
 <p><a href="./">← All threat actors</a></p>
-<div class="panel"><h1 style="margin:0 0 4px;font-size:26px">${esc(a.name)}</h1><p class="desc">${esc(a.origin)} · also known as ${a.aliases.filter(x => x !== a.name).map(esc).join(', ') || '—'}</p>
-<div class="chips"><a class="chip" href="${a.mitre ? `https://attack.mitre.org/groups/${a.mitre}/` : 'https://attack.mitre.org/groups/'}" rel="noopener">MITRE ATT&amp;CK${a.mitre ? ` ${a.mitre}` : ''}</a><a class="chip" href="https://www.google.com/search?q=${encodeURIComponent(`"${a.name}" threat report`)}" rel="noopener">Search reports</a><a class="chip" href="${up}?q=${encodeURIComponent(`actor:"${a.name}"`)}">Search on Threat Recap</a>${rssLink(`feeds/actor-${sl}.xml`, up)}</div></div>
-<div class="brief"><div class="tile"><div class="k">Stories · 30d</div><div class="v">${list.length}</div></div><div class="tile"><div class="k">Last seen in the news</div><div class="v" style="font-size:18px">${list[0] ? day(list[0].d) : '—'}</div></div><div class="tile"><div class="k">CVEs mentioned</div><div class="v">${cves.length}</div></div></div>
-<div class="grid-2"><div class="panel"><h2>Activity in the news</h2>${barsHtml(weekly(list, now))}</div>
-${cves.length ? `<div class="panel"><h2>CVEs mentioned alongside</h2><div class="chips">${cves.map(([c, n]) => `<a class="chip cve" href="${up}#${c}">${c}${info[c]?.s != null ? ` <span class="sev ${info[c].v}">${info[c].s}</span>` : ''}</a>`).join('')}</div></div>` : ''}
-${vend.length ? `<div class="panel"><h2>Vendors in these stories</h2>${barsHtml(vend)}</div>` : ''}
+<div class="panel"><h1 style="margin:0 0 4px;font-size:26px">${esc(a.name)}</h1><p class="desc">${esc(a.origin)} · also known as ${aka.map(esc).join(', ') || '—'}</p>
+<p>${esc(a.name)} is ${a.origin ? `a threat actor attributed to ${esc(a.origin)}` : 'a tracked threat actor'}${aka.length ? `, also tracked as ${aka.slice(0, 4).map(esc).join(', ')}` : ''}. Threat Recap found it in <strong>${list.length}</strong> news ${list.length === 1 ? 'story' : 'stories'} in the last 30 days and <strong>${year.length}</strong> in the past 12 months${last ? `, most recently on ${day(last)}` : ''}.${vendY.length ? ` Coverage most often involves ${vendY.slice(0, 3).map(([v]) => esc(v)).join(', ')}.` : ''}</p>
+<div class="chips"><a class="chip" href="${a.mitre ? `https://attack.mitre.org/groups/${a.mitre}/` : 'https://attack.mitre.org/groups/'}" rel="noopener">MITRE ATT&amp;CK${a.mitre ? ` ${a.mitre}` : ''}</a><a class="chip" href="https://www.google.com/search?q=${encodeURIComponent(`"${a.name}" threat report`)}" rel="noopener nofollow">Search reports</a>${searchLink(`actor:"${a.name}"`, up)}${rssLink(`feeds/actor-${sl}.xml`, up)}</div></div>
+<div class="brief"><div class="tile"><div class="k">Stories · 30d</div><div class="v">${list.length}</div></div><div class="tile"><div class="k">Stories · 12 months</div><div class="v">${year.length}</div></div><div class="tile"><div class="k">Last seen in the news</div><div class="v" style="font-size:18px">${last ? day(last) : '—'}</div></div></div>
+<div class="grid-2"><div class="panel"><h2>Activity in the news (last 12 months)</h2>${monthlyBars(year, now)}</div>
+${list.length ? `<div class="panel"><h2>Last 5 weeks</h2>${barsHtml(weekly(list, now))}</div>` : ''}
+${cves.length ? `<div class="panel"><h2>CVEs mentioned alongside</h2><div class="chips">${cves.map(([c, n]) => `<a class="chip cve" href="${up}#${c}" rel="nofollow">${c}${info[c]?.s != null ? ` <span class="sev ${info[c].v}">${info[c].s}</span>` : ''}</a>`).join('')}</div></div>` : ''}
+${vendY.length ? `<div class="panel"><h2>Vendors in these stories</h2>${linkChips(vendY, v => `${up}vendors/${slug(v)}.html`)}</div>` : ''}
+${peers.length ? `<div class="panel"><h2>Often reported with</h2>${linkChips(peers, x => `${slug(x)}.html`)}</div>` : ''}
 ${mw.length ? `<div class="panel"><h2>Malware &amp; tools</h2>${barsHtml(mw)}</div>` : ''}
 ${att.length ? `<div class="panel"><h2>Likely ATT&amp;CK techniques</h2><div class="chips">${att.map(([t]) => `<a class="chip attack" href="https://attack.mitre.org/techniques/${t.replace('.', '/')}/" rel="noopener">${t}</a>`).join('')}</div><p class="desc">Keyword guesses from headlines, not confirmed attributions.</p></div>` : ''}</div>
-<div class="panel"><h2>Timeline (last 30 days)</h2>${list.length ? `<ul class="rel">${list.map(storyLi).join('')}</ul>` : '<p class="muted">No stories in the last 30 days.</p>'}</div>` }));
-    urls.push(`actors/${sl}.html`);
+<div class="panel"><h2>Timeline (last 30 days)</h2>${list.length ? `<ul class="rel">${list.map(storyLi).join('')}</ul>` : '<p class="muted">No stories in the last 30 days.</p>'}</div>
+${earlier.length ? `<div class="panel"><h2>Earlier coverage</h2><ul class="rel">${earlier.slice(0, 40).map(histLi).join('')}</ul></div>` : ''}` }));
+    addUrl(`actors/${sl}.html`, last);
   }
-  actorRows.sort((x, y) => y.n - x.n || x.a.name.localeCompare(y.a.name));
+  actorRows.sort((x, y) => y.n - x.n || y.y - x.y || x.a.name.localeCompare(y.a.name));
   await write('actors/index.html', page({ siteUrl, pathName: 'actors/', title: 'Threat actors', desc: 'APT and cybercrime groups tracked by Threat Recap, with aliases and their latest activity in the news.', body: `
 <h1 style="font-size:24px">Threat actors</h1><p class="desc">Ranked by stories in the last 30 days. Aliases from vendor naming schemes (Microsoft, CrowdStrike, Mandiant…) are merged.</p>
-<div class="panel"><div class="table-wrap"><table><thead><tr><th>Actor</th><th>Origin</th><th>Also known as</th><th>Stories · 30d</th><th>Last seen</th></tr></thead><tbody>
-${actorRows.map(({ a, n, last }) => `<tr><td><a href="${slug(a.name)}.html"><strong>${esc(a.name)}</strong></a></td><td class="nowrap">${esc(a.origin)}</td><td><div class="clamp">${a.aliases.filter(x => x !== a.name).slice(0, 5).map(esc).join(', ')}</div></td><td class="num">${n}</td><td class="nowrap">${last ? day(last) : '<span class="muted">—</span>'}</td></tr>`).join('')}
+<div class="panel"><div class="table-wrap"><table><thead><tr><th>Actor</th><th>Origin</th><th>Also known as</th><th>Stories · 30d</th><th>12 months</th><th>Last seen</th></tr></thead><tbody>
+${actorRows.map(({ a, n, y, last }) => `<tr><td><a href="${slug(a.name)}.html"><strong>${esc(a.name)}</strong></a></td><td class="nowrap">${esc(a.origin)}</td><td><div class="clamp">${a.aliases.filter(x => x !== a.name).slice(0, 5).map(esc).join(', ')}</div></td><td class="num">${n}</td><td class="num">${y}</td><td class="nowrap">${last ? day(last) : '<span class="muted">—</span>'}</td></tr>`).join('')}
 </tbody></table></div></div>` }));
-  urls.push('actors/');
+  addUrl('actors/', now);
 
   // ---- vendors ----
   const vendorRows = [];
   for (const [name, re] of VENDORS) {
     const list = main.filter(s => s.ve.includes(name)).concat(stories.filter(s => s.b && s.ve.includes(name))).sort((a, b) => b.d - a.d);
-    const kev = kevList.filter(k => re.test(`${k.v} ${k.p}`)).slice(0, 25);
+    const kevAll = kevList.filter(k => re.test(`${k.v} ${k.p}`)), kev = kevAll.slice(0, 25);
     const sl = slug(name), up = '../';
-    vendorRows.push({ name, n: list.filter(s => !s.b).length, kev: kev.filter(k => now - Date.parse(k.d) < 90 * DAY).length, last: list[0]?.d });
+    const inList = new Set(list.map(s => urlKey(s.u)));
+    const earlier = history.filter(h => h.ve.includes(name) && !inList.has(urlKey(h.u)) && h.d < cut30);
+    const year = [...list.filter(s => !s.b), ...earlier];
+    const last = list[0]?.d ?? earlier[0]?.d;
+    const kev90 = kev.filter(k => now - Date.parse(k.d) < 90 * DAY).length;
+    vendorRows.push({ name, n: list.filter(s => !s.b).length, y: year.length, kev: kev90, last });
     const cves = count(list.flatMap(s => s.cv)).slice(0, 20);
+    const actorsY = count(year.flatMap(s => s.ac).filter(x => actorNames.has(x))).slice(0, 10);
+    const head = list.find(s => !s.b) || earlier[0];
+    const desc = clip155(`${name} security: ${kevAll.length ? `${kevAll.length} actively exploited CVEs (CISA KEV), ` : ''}${list.filter(s => !s.b).length} news ${list.filter(s => !s.b).length === 1 ? 'story' : 'stories'} in 30 days, ${year.length} in the past year.${head ? ` Latest: ${head.t}` : ''}`);
     const patchFirst = vendorPatchFirst({ re, list, kevList, info, epss, poc, now });
     await write(`feeds/vendor-${sl}.xml`, rss({ title: `${name} security news · Threat Recap`, link: `${base}vendors/${sl}.html`, desc: `Security news, advisories and CVEs for ${name}`, items: list.map(storyItem) }));
-    await write(`vendors/${sl}.html`, page({ siteUrl, pathName: `vendors/${sl}.html`, title: `${name} security news, vulnerabilities & exploited CVEs`, desc: `Latest ${name} vulnerabilities, actively exploited CVEs (CISA KEV), advisories and security news.`, body: `
+    await write(`vendors/${sl}.html`, page({ siteUrl, pathName: `vendors/${sl}.html`, title: `${name} security news, vulnerabilities & exploited CVEs`, desc, body: `
 <p><a href="./">← All vendors</a></p>
-<div class="panel"><h1 style="margin:0 0 4px;font-size:26px">${esc(name)}</h1><p class="desc">Security news, advisories and exploited vulnerabilities.</p><div class="chips"><a class="chip" href="${up}?q=${encodeURIComponent(`vendor:"${name}"`)}">Search on Threat Recap</a>${rssLink(`feeds/vendor-${sl}.xml`, up)}</div></div>
-<div class="brief"><div class="tile"><div class="k">News stories · 30d</div><div class="v">${list.filter(s => !s.b).length}</div></div><div class="tile"><div class="k">Advisories · 30d</div><div class="v">${list.filter(s => s.b).length}</div></div><div class="tile"><div class="k">Added to KEV · 90d</div><div class="v">${kev.filter(k => now - Date.parse(k.d) < 90 * DAY).length}</div></div></div>
+<div class="panel"><h1 style="margin:0 0 4px;font-size:26px">${esc(name)}</h1><p class="desc">Security news, advisories and exploited vulnerabilities.</p>
+<p>Threat Recap tracked <strong>${list.filter(s => !s.b).length}</strong> ${esc(name)} news ${list.filter(s => !s.b).length === 1 ? 'story' : 'stories'} and <strong>${list.filter(s => s.b).length}</strong> advisories in the last 30 days, and <strong>${year.length}</strong> stories in the past 12 months${last ? ` (latest ${day(last)})` : ''}. ${kev.length ? `CISA lists ${kevAll.length} ${esc(name)} vulnerabilities as exploited in the wild${kev90 ? `, ${kev90} added in the last 90 days` : ''}.` : `No ${esc(name)} vulnerabilities were found in the CISA exploited list.`}${actorsY.length ? ` Threat actors named alongside ${esc(name)}: ${actorsY.slice(0, 3).map(([x]) => esc(x)).join(', ')}.` : ''}</p>
+<div class="chips">${searchLink(`vendor:"${name}"`, up)}${rssLink(`feeds/vendor-${sl}.xml`, up)}</div></div>
+<div class="brief"><div class="tile"><div class="k">News stories · 30d</div><div class="v">${list.filter(s => !s.b).length}</div></div><div class="tile"><div class="k">Advisories · 30d</div><div class="v">${list.filter(s => s.b).length}</div></div><div class="tile"><div class="k">Added to KEV · 90d</div><div class="v">${kev90}</div></div></div>
 ${patchFirst}
-${kev.length ? `<div class="panel"><h2>Actively exploited (CISA KEV)</h2><div class="table-wrap"><table><thead><tr><th>Added</th><th>CVE</th><th>Product</th><th>Vulnerability</th><th>Ransomware</th></tr></thead><tbody>${kev.map(k => `<tr><td class="nowrap">${k.d}</td><td><a href="${up}#${k.id}" class="linkbtn">${k.id}</a></td><td>${esc(k.p)}</td><td><div class="clamp">${esc(k.n)}</div></td><td>${k.rw ? '<span class="sev CRITICAL">Known</span>' : ''}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
-${cves.length ? `<div class="panel"><h2>CVEs in the news</h2><div class="chips">${cves.map(([c]) => `<a class="chip cve" href="${up}#${c}">${c}${info[c]?.s != null ? ` <span class="sev ${info[c].v}">${info[c].s}</span>` : ''}</a>`).join('')}</div></div>` : ''}
-<div class="panel"><h2>Timeline (last 30 days)</h2>${list.length ? `<ul class="rel">${list.slice(0, 150).map(storyLi).join('')}</ul>` : '<p class="muted">No stories in the last 30 days.</p>'}</div>` }));
-    urls.push(`vendors/${sl}.html`);
+<div class="grid-2"><div class="panel"><h2>News coverage (last 12 months)</h2>${monthlyBars(year, now)}</div>
+${actorsY.length ? `<div class="panel"><h2>Threat actors in these stories</h2>${linkChips(actorsY, x => `${up}actors/${slug(x)}.html`)}</div>` : ''}</div>
+${kev.length ? `<div class="panel"><h2>Actively exploited (CISA KEV)</h2><div class="table-wrap"><table><thead><tr><th>Added</th><th>CVE</th><th>Product</th><th>Vulnerability</th><th>Ransomware</th></tr></thead><tbody>${kev.map(k => `<tr><td class="nowrap">${k.d}</td><td><a href="${up}#${k.id}" class="linkbtn" rel="nofollow">${k.id}</a></td><td>${esc(k.p)}</td><td><div class="clamp">${esc(k.n)}</div></td><td>${k.rw ? '<span class="sev CRITICAL">Known</span>' : ''}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+${cves.length ? `<div class="panel"><h2>CVEs in the news</h2><div class="chips">${cves.map(([c]) => `<a class="chip cve" href="${up}#${c}" rel="nofollow">${c}${info[c]?.s != null ? ` <span class="sev ${info[c].v}">${info[c].s}</span>` : ''}</a>`).join('')}</div></div>` : ''}
+<div class="panel"><h2>Timeline (last 30 days)</h2>${list.length ? `<ul class="rel">${list.slice(0, 150).map(storyLi).join('')}</ul>` : '<p class="muted">No stories in the last 30 days.</p>'}</div>
+${earlier.length ? `<div class="panel"><h2>Earlier coverage</h2><ul class="rel">${earlier.slice(0, 40).map(histLi).join('')}</ul></div>` : ''}` }));
+    addUrl(`vendors/${sl}.html`, last);
   }
-  vendorRows.sort((a, b) => b.n - a.n);
+  vendorRows.sort((a, b) => b.n - a.n || b.y - a.y);
   await write('vendors/index.html', page({ siteUrl, pathName: 'vendors/', title: 'Vendors', desc: 'Security news, vulnerabilities and actively exploited CVEs by vendor.', body: `
 <h1 style="font-size:24px">Vendors</h1><p class="desc">Ranked by news coverage in the last 30 days.</p>
-<div class="panel"><div class="table-wrap"><table><thead><tr><th>Vendor</th><th>News · 30d</th><th>Added to KEV · 90d</th><th>Latest</th></tr></thead><tbody>
-${vendorRows.map(v => `<tr><td><a href="${slug(v.name)}.html"><strong>${esc(v.name)}</strong></a></td><td class="num">${v.n}</td><td class="num">${v.kev || '<span class="muted">0</span>'}</td><td class="nowrap">${v.last ? day(v.last) : '—'}</td></tr>`).join('')}
+<div class="panel"><div class="table-wrap"><table><thead><tr><th>Vendor</th><th>News · 30d</th><th>12 months</th><th>Added to KEV · 90d</th><th>Latest</th></tr></thead><tbody>
+${vendorRows.map(v => `<tr><td><a href="${slug(v.name)}.html"><strong>${esc(v.name)}</strong></a></td><td class="num">${v.n}</td><td class="num">${v.y}</td><td class="num">${v.kev || '<span class="muted">0</span>'}</td><td class="nowrap">${v.last ? day(v.last) : '—'}</td></tr>`).join('')}
 </tbody></table></div></div>` }));
-  urls.push('vendors/');
+  addUrl('vendors/', now);
 
   // ---- ransomware groups ----
+  // Every group seen in the last two years keeps its page. Quiet groups (no claims in 30 days) get the same
+  // page built from remembered data instead of disappearing, so links and search results don't hit a 404.
   if (ransomware) {
-    const byGroup = {}; for (const v of ransomware.all30 || []) (byGroup[v.g] ||= []).push(v);
-    const groups = Object.entries(byGroup).sort((a, b) => b[1].length - a[1].length).slice(0, 80);
-    for (const [g, vs] of groups) {
-      const sl = slug(g), up = '../';
+    const useYear = !!ransomware.year?.length;
+    const src = useYear ? ransomware.year : (ransomware.all30 || []);
+    const fresh = {}; for (const v of src) (fresh[slug(v.g)] ||= []).push(v);
+    const ytd = useYear ? new Set(monthsBack(now, new Date(now).getUTCMonth() + 1)) : new Set();
+    for (const e of Object.values(store.groups)) for (const m of Object.keys(e.months || {})) if (ytd.has(m)) delete e.months[m];
+    for (const [sl, vs] of Object.entries(fresh)) {
+      const e = store.groups[sl] ||= { g: vs[0].g, months: {}, vs: [] };
+      e.g = vs[0].g; e.months ||= {};
+      if (useYear) for (const v of vs) { const m = MONTH(v.d); e.months[m] = (e.months[m] || 0) + 1; }
+      const seen = new Set();
+      e.vs = [...vs.map(v => ({ t: v.t, d: v.d, c: v.c || '', a: v.a && v.a !== 'Not Found' ? v.a : '' })), ...(e.vs || [])]
+        .filter(v => { const k = `${v.t}|${day(v.d)}`; if (seen.has(k)) return false; seen.add(k); return true; })
+        .sort((a, b) => b.d - a.d).slice(0, 60);
+      e.last = e.vs[0]?.d;
+    }
+    for (const [sl, e] of Object.entries(store.groups)) if (!e.last || now - e.last > 730 * DAY) delete store.groups[sl];
+
+    const by30 = {}; for (const v of ransomware.all30 || []) (by30[slug(v.g)] ||= []).push(v);
+    const last12 = new Set(monthsBack(now, 12));
+    const rows = Object.entries(store.groups).map(([sl, e]) => {
+      const vs30 = (by30[sl] || []).slice().sort((a, b) => b.d - a.d);
+      const pool = fresh[sl]?.length ? fresh[sl] : e.vs;
+      const n12 = Object.entries(e.months).reduce((n, [m, c]) => n + (last12.has(m) ? c : 0), 0) || pool.length;
+      return { sl, e, g: e.g, vs30, pool, n12 };
+    });
+    const active = rows.filter(r => r.vs30.length).sort((a, b) => b.vs30.length - a.vs30.length);
+    const quiet = rows.filter(r => !r.vs30.length).sort((a, b) => b.e.last - a.e.last);
+    const otherActive = sl => active.filter(r => r.sl !== sl).slice(0, 10).map(r => [r.g, r.vs30.length]);
+    for (const r of [...active, ...quiet]) {
+      const { sl, e, g, vs30, pool, n12 } = r, up = '../', isActive = vs30.length > 0;
       const nameRe = new RegExp(`(?<![\\w-])${g.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\d+$/, '\\d*')}(?![\\w-])`, 'i');
-      const news = g.length >= 4 ? main.filter(s => nameRe.test(`${s.t} ${s.x}`)) : [];
-      const daily = {}; for (const v of vs) { const k = day(v.d); daily[k] = (daily[k] || 0) + 1; }
+      const recentNews = g.length >= 4 ? main.filter(s => nameRe.test(`${s.t} ${s.x}`)) : [];
+      const seenU = new Set(recentNews.map(s => urlKey(s.u)));
+      const olderNews = g.length >= 4 ? history.filter(h => h.d < cut30 && !seenU.has(urlKey(h.u)) && /ransom|leak|extort|claim|breach|attack|gang|group/i.test(h.t) && nameRe.test(h.t)).slice(0, 20) : [];
+      const daily = {}; for (const v of vs30) { const k = day(v.d); daily[k] = (daily[k] || 0) + 1; }
       const days = []; for (let i = 29; i >= 0; i--) { const k = day(now - i * DAY); days.push([k, daily[k] || 0]); }
       const max = Math.max(1, ...days.map(d => d[1]));
-      await write(`groups/${sl}.html`, page({ siteUrl, pathName: `groups/${sl}.html`, title: `${g} ransomware group — claimed victims & news`, desc: `${g}: ${vs.length} claimed victims in the last 30 days, targeted countries and sectors, and related news.`, body: `
+      const ctry = count(pool.map(v => v.c).filter(Boolean)), sect = count(pool.map(v => v.a).filter(a => a && a !== 'Not Found'));
+      const months = monthsBack(now).map(m => [m, e.months[m] || 0]);
+      const topC = ctry.slice(0, 3).map(([c]) => country(c));
+      const desc = clip155(`${g} ransomware group: ${vs30.length} claimed ${vs30.length === 1 ? 'victim' : 'victims'} in the last 30 days, ${n12} in the past year${topC.length ? `, mostly in ${topC.join(', ')}` : ''}. Latest claim ${day(e.last)}.`);
+      await write(`groups/${sl}.html`, page({ siteUrl, pathName: `groups/${sl}.html`, title: `${g} ransomware group — claimed victims & news`, desc, body: `
 <p><a href="./">← All ransomware groups</a></p>
 <div class="note">Figures are unverified claims posted on the group's leak site (via ${esc(ransomware.source)}). Victim websites are not linked.</div>
-<div class="panel"><h1 style="margin:0 0 4px;font-size:26px">${esc(g)}</h1><div class="chips"><a class="chip" href="https://www.ransomware.live/group/${encodeURIComponent(g)}" rel="noopener">ransomware.live profile</a><a class="chip" href="https://www.google.com/search?q=${encodeURIComponent(`"${g}" ransomware analysis`)}" rel="noopener">Search analysis</a></div></div>
-<div class="brief"><div class="tile"><div class="k">Claims · 30d</div><div class="v">${vs.length}</div></div><div class="tile"><div class="k">Countries</div><div class="v">${new Set(vs.map(v => v.c).filter(Boolean)).size}</div></div><div class="tile"><div class="k">Latest claim</div><div class="v" style="font-size:18px">${day(vs[0].d)}</div></div></div>
-<div class="panel"><h2>Claims per day</h2><div class="cols"><span class="ymax">${max}</span>${days.map(([d, n]) => `<div class="col" title="${d}: ${n}"><i style="height:${(n / max) * 100}%"></i></div>`).join('')}</div><div class="cols-axis"><span>${days[0][0]}</span><span>${days.at(-1)[0]}</span></div></div>
-<div class="grid-2"><div class="panel"><h2>Countries</h2>${barsHtml(count(vs.map(v => v.c).filter(Boolean)).slice(0, 10), country)}</div><div class="panel"><h2>Sectors</h2>${barsHtml(count(vs.map(v => v.a).filter(a => a && a !== 'Not Found')).slice(0, 10))}</div></div>
-${news.length ? `<div class="panel"><h2>In the news</h2><ul class="rel">${news.map(storyLi).join('')}</ul></div>` : ''}
-<div class="panel"><h2>Latest claims</h2><div class="table-wrap"><table><thead><tr><th>Discovered</th><th>Victim (as claimed)</th><th>Country</th><th>Sector</th></tr></thead><tbody>${vs.slice(0, 60).map(v => `<tr><td class="nowrap">${day(v.d)}</td><td>${esc(v.t)}</td><td>${esc(country(v.c))}</td><td>${esc(v.a && v.a !== 'Not Found' ? v.a : '')}</td></tr>`).join('')}</tbody></table></div></div>` }));
-      urls.push(`groups/${sl}.html`);
+${isActive ? '' : `<div class="note">No new claims from ${esc(g)} in the last 30 days. Its last claim was on ${day(e.last)}; the figures below cover the past year.</div>`}
+<div class="panel"><h1 style="margin:0 0 4px;font-size:26px">${esc(g)}</h1>
+<p>${esc(g)} ${isActive ? 'is an active ransomware or extortion group' : 'is a ransomware or extortion group that has gone quiet'}. It claimed <strong>${vs30.length}</strong> ${vs30.length === 1 ? 'victim' : 'victims'} on its leak site in the last 30 days and <strong>${n12}</strong> in the past 12 months${ctry.length ? `, most often in ${topC.map(esc).join(', ')}` : ''}${sect.length ? `, and in sectors such as ${sect.slice(0, 3).map(([a]) => esc(a)).join(', ')}` : ''}.</p>
+<div class="chips"><a class="chip" href="https://www.ransomware.live/group/${encodeURIComponent(g)}" rel="noopener">ransomware.live profile</a><a class="chip" href="https://www.google.com/search?q=${encodeURIComponent(`"${g}" ransomware analysis`)}" rel="noopener nofollow">Search analysis</a></div></div>
+<div class="brief"><div class="tile"><div class="k">Claims · 30d</div><div class="v">${vs30.length}</div></div><div class="tile"><div class="k">Claims · 12 months</div><div class="v">${n12}</div></div><div class="tile"><div class="k">Countries</div><div class="v">${ctry.length}</div></div><div class="tile"><div class="k">Latest claim</div><div class="v" style="font-size:18px">${day(e.last)}</div></div></div>
+${isActive ? `<div class="panel"><h2>Claims per day</h2><div class="cols"><span class="ymax">${max}</span>${days.map(([d, n]) => `<div class="col" title="${d}: ${n}"><i style="height:${(n / max) * 100}%"></i></div>`).join('')}</div><div class="cols-axis"><span>${days[0][0]}</span><span>${days.at(-1)[0]}</span></div></div>` : ''}
+<div class="panel"><h2>Claims per month</h2>${barsHtml(months, monthLabel)}</div>
+<div class="grid-2"><div class="panel"><h2>Countries</h2>${ctry.length ? barsHtml(ctry.slice(0, 10), country) : '<p class="muted">Not reported.</p>'}</div><div class="panel"><h2>Sectors</h2>${sect.length ? barsHtml(sect.slice(0, 10)) : '<p class="muted">Not reported.</p>'}</div></div>
+${recentNews.length ? `<div class="panel"><h2>In the news</h2><ul class="rel">${recentNews.map(storyLi).join('')}</ul></div>` : ''}
+${olderNews.length ? `<div class="panel"><h2>Earlier coverage</h2><ul class="rel">${olderNews.map(histLi).join('')}</ul></div>` : ''}
+<div class="panel"><h2>Latest claims</h2><div class="table-wrap"><table><thead><tr><th>Discovered</th><th>Victim (as claimed)</th><th>Country</th><th>Sector</th></tr></thead><tbody>${e.vs.slice(0, 60).map(v => `<tr><td class="nowrap">${day(v.d)}</td><td>${esc(v.t)}</td><td>${esc(country(v.c))}</td><td>${esc(v.a && v.a !== 'Not Found' ? v.a : '')}</td></tr>`).join('')}</tbody></table></div></div>
+${otherActive(sl).length ? `<div class="panel"><h2>Other active groups</h2>${linkChips(otherActive(sl), x => `${slug(x)}.html`)}</div>` : ''}` }));
+      addUrl(`groups/${sl}.html`, e.last);
     }
-    await write('groups/index.html', page({ siteUrl, pathName: 'groups/', title: 'Ransomware groups', desc: 'Active ransomware groups ranked by claimed victims in the last 30 days.', body: `
-<h1 style="font-size:24px">Ransomware groups</h1><div class="note">Unverified claims from leak sites, last 30 days.</div>
-<div class="panel"><div class="table-wrap"><table><thead><tr><th>Group</th><th>Claims · 30d</th><th>Top country</th><th>Latest claim</th></tr></thead><tbody>
-${groups.map(([g, vs]) => `<tr><td><a href="${slug(g)}.html"><strong>${esc(g)}</strong></a></td><td class="num">${vs.length}</td><td>${esc(country(count(vs.map(v => v.c).filter(Boolean))[0]?.[0]))}</td><td class="nowrap">${day(vs[0].d)}</td></tr>`).join('')}
-</tbody></table></div></div>` }));
-    urls.push('groups/');
+    await write('groups/index.html', page({ siteUrl, pathName: 'groups/', title: 'Ransomware groups', desc: `${active.length} active ransomware groups ranked by claimed victims in the last 30 days, plus ${quiet.length} quieter groups seen in the past two years.`, body: `
+<h1 style="font-size:24px">Ransomware groups</h1><div class="note">Unverified claims from leak sites.</div>
+<h2>Active in the last 30 days</h2>
+<div class="panel"><div class="table-wrap"><table><thead><tr><th>Group</th><th>Claims · 30d</th><th>12 months</th><th>Top country</th><th>Latest claim</th></tr></thead><tbody>
+${active.map(r => `<tr><td><a href="${r.sl}.html"><strong>${esc(r.g)}</strong></a></td><td class="num">${r.vs30.length}</td><td class="num">${r.n12}</td><td>${esc(country(count(r.vs30.map(v => v.c).filter(Boolean))[0]?.[0]))}</td><td class="nowrap">${day(r.vs30[0].d)}</td></tr>`).join('')}
+</tbody></table></div></div>
+${quiet.length ? `<h2>Quieter groups (no claims in 30 days)</h2>
+<div class="panel"><div class="table-wrap"><table><thead><tr><th>Group</th><th>Claims · 12 months</th><th>Last claim</th></tr></thead><tbody>
+${quiet.map(r => `<tr><td><a href="${r.sl}.html"><strong>${esc(r.g)}</strong></a></td><td class="num">${r.n12}</td><td class="nowrap">${day(r.e.last)}</td></tr>`).join('')}
+</tbody></table></div></div>` : ''}` }));
+    addUrl('groups/', now);
   }
 
   // ---- developing stories (timelines) ----
+  // Stories stay published for a year after they stop developing, marked as ended, instead of becoming 404s.
   const KIND = { exploit: 'Exploitation', patch: 'Patch / fix', analysis: 'Analysis', news: 'News', advisory: 'Advisory', kev: 'CISA KEV', poc: 'Public exploit', cve: 'CVE published' };
   for (const inc of incidents) {
-    const up = '../';
+    const rel = stories.filter(s => inc.sids?.includes(s.id));
+    const { sids, ...rest } = inc;
+    store.stories[inc.id] = { ...rest, events: (inc.events || []).map(({ sid, ...ev }) => ev),
+      ve: count(rel.flatMap(s => s.ve).filter(v => vendorNames.has(v))).slice(0, 6).map(x => x[0]),
+      ac: count(rel.flatMap(s => s.ac).filter(a => actorNames.has(a))).slice(0, 6).map(x => x[0]) };
+  }
+  for (const [id, x] of Object.entries(store.stories)) if (!x.last || now - x.last > 365 * DAY) delete store.stories[id];
+  const liveIds = new Set(incidents.map(i => i.id));
+  const allStories = Object.values(store.stories).sort((a, b) => b.last - a.last);
+  const liveStories = allStories.filter(x => liveIds.has(x.id)), endedStories = allStories.filter(x => !liveIds.has(x.id));
+  for (const inc of allStories) {
+    const up = '../', live = liveIds.has(inc.id);
     let lastDay = '';
-    const rows = inc.events.map(e => { const d = day(e.d); const head = d !== lastDay ? `<li class="tl-day">${new Date(e.d).toUTCString().slice(0, 16)}</li>` : ''; lastDay = d;
+    const rows = (inc.events || []).map(e => { const d = day(e.d); const head = d !== lastDay ? `<li class="tl-day">${new Date(e.d).toUTCString().slice(0, 16)}</li>` : ''; lastDay = d;
       return head + `<li class="tl-ev tl-${e.k}"><span class="tl-time">${new Date(e.d).toISOString().slice(11, 16)}</span><span class="tl-kind">${KIND[e.k] || e.k}</span><a href="${esc(e.u)}" rel="noopener">${esc(e.t)}</a>${e.s ? ` <span class="muted">— ${esc(e.s)}</span>` : ''}</li>`; }).join('');
-    await write(`stories/${inc.id}.html`, page({ siteUrl, pathName: `stories/${inc.id}.html`, title: inc.title, desc: `Timeline: ${inc.n} stories from ${inc.outlets} outlets, ${day(inc.first)} to ${day(inc.last)}.`, body: `
+    const kinds = count((inc.events || []).map(e => KIND[e.k] || e.k)).slice(0, 4).map(([k, n]) => `${n} ${k.toLowerCase()}`);
+    const others = liveStories.filter(x => x.id !== inc.id).slice(0, 6);
+    const ve = inc.ve || [], ac = inc.ac || [];
+    await write(`stories/${inc.id}.html`, page({ siteUrl, pathName: `stories/${inc.id}.html`, title: inc.title, desc: clip155(`${inc.title}: timeline of ${inc.n} reports from ${inc.outlets} outlets, ${day(inc.first)} to ${day(inc.last)}${ve.length ? `, covering ${ve.slice(0, 3).join(', ')}` : ''}.`), body: `
 <p><a href="./">← All developing stories</a></p>
-<p class="hero-label">Developing story</p><h1 style="font-size:34px;margin:0 0 8px">${esc(inc.title)}</h1>
+${live ? '' : `<div class="note">This story is no longer developing. The timeline ends on ${day(inc.last)}.</div>`}
+<p class="hero-label">${live ? 'Developing story' : 'Story timeline'}</p><h1 style="font-size:34px;margin:0 0 8px">${esc(inc.title)}</h1>
 <p class="lede">${inc.n} stories from ${inc.outlets} outlets · first report ${day(inc.first)} · latest ${day(inc.last)}${inc.cves?.length ? ` · ${inc.cves.map(c => `<a href="${up}#${c}">${c}</a>`).join(', ')}` : ''}</p>
-<ol class="timeline">${rows}</ol>` }));
-    urls.push(`stories/${inc.id}.html`);
+<p>Threat Recap followed this ${live ? 'developing ' : ''}story across ${inc.outlets} outlets from ${day(inc.first)} to ${day(inc.last)}${kinds.length ? `: ${kinds.join(', ')} updates` : ''}. The timeline below lists each report in date order (times in UTC).</p>
+${ve.length || ac.length ? `<div class="chips">${ve.map(v => `<a class="chip" href="${up}vendors/${slug(v)}.html">${esc(v)}</a>`).join('')}${ac.map(a => `<a class="chip" href="${up}actors/${slug(a)}.html">${esc(a)}</a>`).join('')}</div>` : ''}
+<ol class="timeline">${rows}</ol>
+${others.length ? `<div class="panel"><h2>Other developing stories</h2><ul class="rel">${others.map(x => `<li><a href="${x.id}.html">${esc(x.title)}</a> <span class="muted">— ${x.n} stories, latest ${day(x.last)}</span></li>`).join('')}</ul></div>` : ''}` }));
+    addUrl(`stories/${inc.id}.html`, inc.last);
   }
-  if (incidents.length) {
+  if (allStories.length) {
+    const li = i => `<article class="cve-row"><div class="cr-main"><h3 class="cr-title"><a href="${i.id}.html">${esc(i.title)}</a></h3><p class="cr-sum">${i.n} stories · ${i.outlets} outlets · ${day(i.first)} → ${day(i.last)}</p></div></article>`;
     await write('stories/index.html', page({ siteUrl, pathName: 'stories/', title: 'Developing stories', desc: 'Timelines of the biggest ongoing security incidents and vulnerabilities.', body: `<h1 style="font-size:32px">Developing stories</h1><p class="lede">Ongoing incidents followed across outlets, with exploitation, patches and analysis in date order.</p>
-<div class="cve-list">${incidents.map(i => `<article class="cve-row"><div class="cr-main"><h3 class="cr-title"><a href="${i.id}.html">${esc(i.title)}</a></h3><p class="cr-sum">${i.n} stories · ${i.outlets} outlets · ${day(i.first)} → ${day(i.last)}</p></div></article>`).join('')}</div>` }));
-    urls.push('stories/');
+<div class="cve-list">${liveStories.map(li).join('')}</div>
+${endedStories.length ? `<h2>Earlier stories</h2><div class="cve-list">${endedStories.map(li).join('')}</div>` : ''}` }));
+    addUrl('stories/', now);
   }
+  try { await fs.writeFile(storeFile, JSON.stringify(store)); } catch (e) { console.warn('site-pages store not saved:', e.message); }
 
   // ---- lookup lists for the app (settings, command palette) ----
   const groupList = ransomware ? Object.entries((ransomware.all30 || []).reduce((m, v) => ((m[v.g] = (m[v.g] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1]).slice(0, 80) : [];
@@ -242,7 +368,7 @@ ${groups.map(([g, vs]) => `<tr><td><a href="${slug(g)}.html"><strong>${esc(g)}</
 
   // ---- SEO ----
   if (siteUrl) {
-    await write('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...urls, 'digest.html', 'api.html'].map(u => `<url><loc>${esc(base + u)}</loc><changefreq>hourly</changefreq></url>`).join('\n')}\n</urlset>\n`);
+    await write('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...urls, 'digest.html', 'api.html'].map(u => `<url><loc>${esc(base + u)}</loc>${lastmod[u] ? `<lastmod>${new Date(lastmod[u]).toISOString().slice(0, 10)}</lastmod>` : ''}</url>`).join('\n')}\n</urlset>\n`);
     await write('robots.txt', `User-agent: *\nAllow: /\nSitemap: ${base}sitemap.xml\n`);
     // absolute share-preview URLs in the main page
     const idx = path.join(pub, 'index.html');
