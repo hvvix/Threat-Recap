@@ -17,7 +17,8 @@ const countryName = c => { let n = c; try { if (/^[A-Z]{2}$/.test(c)) n = region
 const NEVER = new Set(['unknown', 'anonymous', 'hacker', 'hackers', 'group', 'team', 'apt', 'other', 'unc', 'ta', 'storm', 'ghost', 'shadow', 'dragon', 'tiger', 'panda', 'bear',
   'spider', 'kitten', 'chollima', 'typhoon', 'blizzard', 'sleet', 'sandstorm', 'tempest', 'tsunami', 'hail', 'rain', 'cloud', 'dust', 'smoke', 'fire', 'lion', 'wolf', 'cobalt',
   'carbon', 'copper', 'gold', 'silver', 'iron', 'lead', 'zinc', 'mercury', 'phosphorus', 'potassium', 'sodium', 'boron', 'nickel', 'platinum', 'titanium', 'cerium',
-  'operation', 'campaign', 'malware', 'ransomware', 'leviathan', 'turbine', 'inception', 'silence', 'machete', 'strider', 'patchwork', 'sidewinder', 'equation', 'magic hound']);
+  'operation', 'campaign', 'malware', 'ransomware', 'leviathan', 'turbine', 'inception', 'silence', 'machete', 'strider', 'patchwork', 'sidewinder', 'equation', 'magic hound',
+  'silicon', 'venom', 'wildcard', 'mirage', 'el dorado', 'eldorado']);
 // Clearly a name, safe to match anywhere: has a digit, inner capital or hyphenated code, or is two+ words.
 const distinctive = a => /\d/.test(a) || /[a-z][A-Z]/.test(a) || /^[A-Z][A-Z0-9-]{3,}$/.test(a) || /\S\s+\S/.test(a);
 
