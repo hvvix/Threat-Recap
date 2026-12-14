@@ -943,3 +943,11 @@ dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px;
 dl.facts dt { font: 600 11px/1.9 var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 dl.facts dd { margin: 0; }
 @media (max-width: 560px) { dl.facts { grid-template-columns: 1fr; gap: 0 0; } dl.facts dd { margin-bottom: 8px; } }
+
+/* Search: matching actor / group / vendor profiles above the results */
+.profile-hits { padding: 10px 14px; }
+.profile-hit { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 6px 0; text-decoration: none; color: var(--text); }
+.profile-hit + .profile-hit { border-top: 1px solid var(--line); }
+.profile-hit .ph-kind { font: 600 10.5px/1.8 var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.profile-hit .ph-go { margin-inline-start: auto; color: var(--link); font-weight: 600; }
+.profile-hit:hover strong { text-decoration: underline; }

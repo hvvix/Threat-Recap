@@ -713,11 +713,26 @@ function techniquesPanel(since) {
       return `<tr><td><button class="linkish" data-q="attack:${t}">${esc(ATTACK_NAMES[t] || t)}</button> <a class="muted ttp-id" href="https://attack.mitre.org/techniques/${t.replace('.', '/')}/" target="_blank" rel="noopener" title="Open on MITRE ATT&amp;CK">${t} ↗</a></td><td class="nowrap muted">${esc(ATTACK_TACTIC[t] || '')}</td><td class="num"><span class="bar-in" style="--w:${Math.round(n / max * 100)}%">${n}</span></td>${hasPrev ? `<td class="num nowrap ${d > 0 ? 'up' : d < 0 ? 'down' : 'muted'}">${d > 0 ? '+' : ''}${d || '='}</td>` : ''}</tr>`; }).join('')}
     </tbody></table></div></div>`;
 }
+// A search for a threat actor, ransomware group or vendor also offers its profile page, so a quiet group
+// (no stories in the chosen period) still turns up: "anonymous sudan", "Fancy Bear", actor:"APT28".
+function profileBox(q) {
+  const norm = x => String(x).toLowerCase().replace(/[^a-z0-9]/g, '');
+  const raw = q.replace(/^\s*(actor|vendor|group|malware):/i, '').replace(/["“”]/g, '').trim(), k = norm(raw);
+  if (k.length < 3) return '';
+  const hit = (...names) => names.some(n => { const v = norm(n); return v === k || (k.length >= 4 && v.startsWith(k)); });
+  const found = [
+    ...(D.meta.actors || []).filter(a => hit(a.n, ...(a.al || []))).map(a => ({ kind: 'Threat actor', n: a.n, href: `actors/${a.sl}.html`, extra: a.o })),
+    ...(D.meta.groups || []).filter(g => hit(g.n)).map(g => ({ kind: 'Ransomware group', n: g.n, href: `groups/${g.sl}.html`, extra: g.c ? `${g.c} claims` : '' })),
+    ...(D.meta.vendors || []).filter(v => hit(v.n)).map(v => ({ kind: 'Vendor', n: v.n, href: `vendors/${v.sl}.html`, extra: '' })),
+  ].slice(0, 4);
+  if (!found.length) return '';
+  return `<div class="panel profile-hits">${found.map(f => `<a class="profile-hit" href="${url(f.href)}"><span class="ph-kind">${esc(f.kind)}</span> <strong>${esc(f.n)}</strong>${f.extra ? ` <span class="muted">· ${esc(f.extra)}</span>` : ''} <span class="ph-go">Open profile →</span></a>`).join('')}</div>`;
+}
 function renderListTab(tabId, extraTop = '') {
   const pred = TAB[tabId].list;
   const { list, terms } = filterStories(pred);
   const cveId = plainCveQuery(state.q);
-  const cveBox = cveId ? cvePanelInline(cveId) : '';
+  const cveBox = (cveId ? cvePanelInline(cveId) : '') + (state.q && !cveId ? profileBox(state.q) : '');
   let top = '';
   const since = Date.now() - state.range * DAY;
   if (tabId === 'apt' && !state.q) {
