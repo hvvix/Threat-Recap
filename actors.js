@@ -1,4 +1,5 @@
-// Threat actors and malware families: canonical name, aliases, origin, MITRE ATT&CK group ID.
+// Threat actors and malware families: canonical name, aliases, origin, MITRE ATT&CK group ID, and an optional
+// short "about" for groups that MITRE ATT&CK does not cover (otherwise its description is used, see site.js).
 // Aliases are matched case-insensitively on word boundaries. MITRE IDs are only given
 // where the mapping is well established; the actor pages link to a MITRE search otherwise.
 
@@ -9,13 +10,13 @@ export const ACTOR_INFO = [
   { name: 'Turla', origin: 'Russia (FSB)', mitre: 'G0010', aliases: ['Turla', 'Secret Blizzard', 'Venomous Bear', 'Snake malware', 'Waterbug'] },
   { name: 'Gamaredon', origin: 'Russia (FSB)', mitre: 'G0047', aliases: ['Gamaredon', 'Primitive Bear', 'Aqua Blizzard', 'UAC-0010', 'Shuckworm'] },
   { name: 'Star Blizzard', origin: 'Russia (FSB)', aliases: ['Star Blizzard', 'Callisto Group', 'ColdRiver', 'Cold River', 'SEABORGIUM'] },
-  { name: 'Cadet Blizzard', origin: 'Russia (GRU)', aliases: ['Cadet Blizzard', 'Ember Bear', 'UAC-0056', 'DEV-0586'] },
+  { name: 'Cadet Blizzard', origin: 'Russia (GRU)', aliases: ['Cadet Blizzard', 'Ember Bear', 'UAC-0056', 'DEV-0586'], about: 'A Russian military intelligence (GRU) team, linked by US agencies to GRU Unit 29155, behind the WhisperGate wiper attacks on Ukrainian government systems in January 2022, plus website defacements and hack-and-leak operations against Ukraine and its supporters. Microsoft tracks it as Cadet Blizzard (formerly DEV-0586); others call it Ember Bear.' },
   { name: 'Void Blizzard', origin: 'Russia', aliases: ['Void Blizzard', 'Laundry Bear'] },
   { name: 'Lazarus Group', origin: 'North Korea', mitre: 'G0032', aliases: ['Lazarus', 'Hidden Cobra', 'Diamond Sleet', 'ZINC', 'TraderTraitor', 'Jade Sleet', 'BlueNoroff', 'Sapphire Sleet', 'AppleJeus', 'Famous Chollima', 'Contagious Interview', 'Labyrinth Chollima'] },
   { name: 'Kimsuky', origin: 'North Korea', mitre: 'G0094', aliases: ['Kimsuky', 'Emerald Sleet', 'Velvet Chollima', 'APT43', 'APT 43', 'Black Banshee', 'Thallium'] },
   { name: 'APT37', origin: 'North Korea', mitre: 'G0067', aliases: ['APT37', 'APT 37', 'ScarCruft', 'Reaper group', 'Ruby Sleet', 'InkySquid'] },
   { name: 'Andariel', origin: 'North Korea', mitre: 'G0138', aliases: ['Andariel', 'Onyx Sleet', 'APT45', 'APT 45', 'Silent Chollima'] },
-  { name: 'DPRK IT workers', origin: 'North Korea', aliases: ['North Korean IT worker', 'North Korean IT workers', 'DPRK IT worker', 'DPRK IT workers', 'remote IT worker scheme', 'laptop farm', 'laptop farms'] },
+  { name: 'DPRK IT workers', origin: 'North Korea', aliases: ['North Korean IT worker', 'North Korean IT workers', 'DPRK IT worker', 'DPRK IT workers', 'remote IT worker scheme', 'laptop farm', 'laptop farms'], about: 'North Korean IT workers who use stolen or made-up identities to get remote jobs at companies abroad, often helped by “laptop farms” that facilitators run in the US and elsewhere. Their pay funds North Korea’s weapons programmes, and some have stolen data or extorted employers after being let go. US and allied agencies have issued repeated warnings, sanctions and charges.' },
   { name: 'APT41', origin: 'China', mitre: 'G0096', aliases: ['APT41', 'APT 41', 'Wicked Panda', 'Brass Typhoon', 'Barium', 'Winnti', 'Double Dragon'] },
   { name: 'Volt Typhoon', origin: 'China', mitre: 'G1017', aliases: ['Volt Typhoon', 'Vanguard Panda', 'BRONZE SILHOUETTE', 'Insidious Taurus'] },
   { name: 'Salt Typhoon', origin: 'China', aliases: ['Salt Typhoon', 'GhostEmperor', 'FamousSparrow', 'Earth Estries', 'UNC2286'] },
@@ -50,10 +51,10 @@ export const ACTOR_INFO = [
   { name: 'Patchwork', origin: 'India', mitre: 'G0040', aliases: ['Patchwork', 'Dropping Elephant', 'Hangover Group'] },
   { name: 'Bitter APT', origin: 'South Asia', aliases: ['Bitter APT', 'APT-C-08', 'T-APT-17'] },
   { name: 'Equation Group', origin: 'United States', mitre: 'G0020', aliases: ['Equation Group'] },
-  { name: 'Killnet', origin: 'Hacktivist (pro-Russia)', aliases: ['Killnet'] },
+  { name: 'Killnet', origin: 'Hacktivist (pro-Russia)', aliases: ['Killnet'], about: 'A pro-Russian hacktivist group that appeared in early 2022 around the invasion of Ukraine. It ran DDoS campaigns against government, airport, hospital and other websites in countries that support Ukraine, mostly causing short outages, and coordinated affiliated groups through Telegram.' },
   { name: 'NoName057(16)', origin: 'Hacktivist (pro-Russia)', aliases: ['NoName057(16)', 'NoName057', 'NoName 057'] },
-  { name: 'Anonymous Sudan', origin: 'Hacktivist', aliases: ['Anonymous Sudan', 'Storm-1359'] },
-  { name: 'Cyber Army of Russia', origin: 'Hacktivist (pro-Russia)', aliases: ['Cyber Army of Russia'] },
+  { name: 'Anonymous Sudan', origin: 'Hacktivist', aliases: ['Anonymous Sudan', 'Storm-1359'], about: 'A DDoS group that presented itself as Sudanese hacktivists. Despite the name it had no link to the Anonymous movement; Microsoft tracks it as Storm-1359. From January 2023 to March 2024 it ran large web (layer 7) DDoS attacks, including the June 2023 outages of Microsoft Outlook, OneDrive and the Azure portal, attacks on OpenAI’s ChatGPT, and attacks on government, hospital and airport sites in many countries, and it rented out its attack tool. The tool was seized in March 2024, and in October 2024 the US Justice Department charged two Sudanese brothers as its operators. The group has been quiet since.' },
+  { name: 'Cyber Army of Russia', origin: 'Hacktivist (pro-Russia)', aliases: ['Cyber Army of Russia'], about: 'A pro-Russian hacktivist group (also “Cyber Army of Russia Reborn”) active since 2022, known for DDoS attacks and for posting videos of tampering with operational technology, such as water utility control systems in the US and Europe in 2024. Mandiant has linked it to Sandworm (APT44), and the US sanctioned two of its members in 2024.' },
 ];
 
 export const MALWARE = [

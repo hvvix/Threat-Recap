@@ -22,6 +22,7 @@ monday tuesday wednesday thursday friday saturday sunday
 hackers hacker attack attacks attacked attackers exploit exploits exploited exploiting exploitation flaw flaws bug bugs
 vulnerability vulnerabilities critical security cyber cybersecurity patch patches patched fix fixes fixed
 zero-day zero-days 0-day data breach breaches breached ransomware malware threat threats actors actor group groups
+least most nearly almost about around some many several dozens hundreds thousands other another first last top big biggest largest major latest
 says said warns warn urges emergency servers server users user customers million billion thousand under target targets targeted
 remote code execution rce flaw-in hit hits hitting high severity release releases released issue issues out ships rushes
 us u.s uk eu government gov federal agency agencies state states`.split(/\s+/));
@@ -70,6 +71,15 @@ export function findTopics(stories, now) {
     cand.set(k, (cand.get(k) || 0) + 1);
     (form[k] ||= {})[w] = (form[k][w] || 0) + 1;
   }
+  // Ordinary English words in Title Case headlines ("At Least 17 States") are not names: skip a word
+  // that the sentence-case outlets mostly write in lower case.
+  const lower = {}, upper = {};
+  for (const h of all) tokens(h.t).forEach((w, i) => {
+    if (i === 0 || caps(w)) return;
+    const k = w.toLowerCase();
+    if (/^[a-z]/.test(w)) lower[k] = (lower[k] || 0) + 1; else upper[k] = (upper[k] || 0) + 1;
+  });
+  for (const k of [...cand.keys()]) if (!caps(k) && (lower[k.toLowerCase()] || 0) >= 0.5 * (upper[k.toLowerCase()] || 1)) cand.delete(k);
   const surface = k => Object.entries(form[k] || { [k]: 1 }).sort((a, b) => b[1] - a[1])[0][0];
   const scored = [];
   for (const [term, n0] of cand) {

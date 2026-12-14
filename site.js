@@ -7,6 +7,7 @@ import path from 'node:path';
 import { ACTOR_INFO, slug } from './actors.js';
 import { VENDORS, TAG_LABELS } from './taxonomy.js';
 import { CATEGORIES, PRODUCTS } from './topics.js';
+import { TACTICS } from './attack.js';
 
 const DAY = 864e5;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -44,6 +45,49 @@ const monthLabel = m => new Date(m + '-01T00:00:00Z').toLocaleString('en', { mon
 const monthlyBars = (list, now) => { const m = {}; for (const s of list) { const k = MONTH(s.d); m[k] = (m[k] || 0) + 1; } return barsHtml(monthsBack(now).map(k => [k, m[k] || 0]), monthLabel); };
 const histLi = s => `<li><a href="${esc(s.u)}" rel="noopener">${esc(s.t)}</a> <span class="muted">— ${esc(s.s)}, ${day(s.d)}</span></li>`;
 const linkChips = (entries, href) => entries.length ? `<div class="chips">${entries.map(([n, c]) => `<a class="chip" href="${href(n)}">${esc(n)}${c ? ` <span class="muted">${c}</span>` : ''}</a>`).join('')}</div>` : '';
+
+// "a pro-Russia hacktivist group", "a cybercrime group", "a threat actor attributed to China".
+function actorKind(origin = '') {
+  const m = origin.match(/^(Hacktivist|Cybercrime)\s*(?:\((.+)\))?$/i);
+  if (m) return `a ${m[2] && m[1].toLowerCase() === 'hacktivist' ? `${esc(m[2])} ` : ''}${m[1].toLowerCase()} group${m[2] && m[1].toLowerCase() === 'cybercrime' ? ` linked to ${esc(m[2])}` : ''}`;
+  return origin ? `a threat actor attributed to ${esc(origin)}` : 'a tracked threat actor';
+}
+
+// Background on a group that does not depend on recent news: our own note, else MITRE ATT&CK's description,
+// else the MISP threat-actor galaxy's, plus MISP's targets, attack types and references.
+function actorAbout(a, attack, p) {
+  const mitre = a.mitre && attack?.groups?.[a.mitre];
+  const text = a.about || mitre?.d || p?.d || '';
+  const src = a.about ? '' : mitre?.d ? 'MITRE ATT&amp;CK' : p?.d ? 'the MISP threat-actor galaxy' : '';
+  const facts = [
+    p?.sponsor ? ['Suspected sponsor', esc(p.sponsor)] : null,
+    p?.types?.length ? ['Kinds of attack', p.types.map(esc).join(', ')] : null,
+    p?.victims?.length ? ['Targeted countries', p.victims.map(esc).join(', ')] : null,
+    p?.sectors?.length ? ['Targeted sectors', p.sectors.map(esc).join(', ')] : null,
+    p?.motive ? ['Motive', esc(p.motive)] : null,
+    p?.also?.length ? ['Other names', p.also.map(esc).join(', ')] : null,
+  ].filter(Boolean);
+  const refs = p?.refs || [];
+  if (!text && !facts.length && !refs.length) return '';
+  const pathOf = u => { let x = u.replace(/^https?:\/\/[^/]+/, ''); try { x = decodeURI(x); } catch {} return x.length > 80 ? x.slice(0, 79) + '…' : x; };
+  const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
+  return `<div class="panel"><h2>About ${esc(a.name)}</h2>${text.split(/\n{2,}/).slice(0, 3).map(t => `<p>${esc(t)}</p>`).join('')}
+${facts.length ? `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : ''}
+${refs.length ? `<h3>Background reading</h3><ul class="rel">${refs.map(u => `<li><a href="${esc(u)}" rel="noopener nofollow">${esc(host(u))}</a> <span class="muted">${esc(pathOf(u))}</span></li>`).join('')}</ul>` : ''}
+<p class="desc">${src ? `Description from ${src}. ` : ''}${p ? 'Targets and references from the <a href="https://github.com/MISP/misp-galaxy" rel="noopener">MISP threat-actor galaxy</a>. ' : ''}Background can be out of date; the news below is current.</p></div>`;
+}
+
+// The techniques MITRE ATT&CK documents for a group, in kill-chain order. Ones that also show up in this
+// month's news about the group (keyword guesses) are highlighted.
+function mitreTechniques(a, attack, att) {
+  const g = a.mitre && attack?.groups?.[a.mitre]; if (!g?.t?.length) return '';
+  const inNews = new Set(att.map(([t]) => t.split('.')[0]));
+  const by = {}; for (const t of g.t) for (const p of t[2].length ? t[2] : ['other']) (by[p] ||= []).push(t);
+  const order = [...TACTICS, ...Object.keys(by).filter(p => !TACTICS.some(([k]) => k === p)).map(p => [p, p.replace(/-/g, ' ')])];
+  const rows = order.filter(([k]) => by[k]).map(([k, label]) => `<tr><th scope="row" class="nowrap" style="vertical-align:top">${esc(label)} <span class="muted">${by[k].length}</span></th><td><div class="chips">${by[k].map(([id, name]) =>
+    `<a class="chip attack${inNews.has(id.split('.')[0]) ? ' hot' : ''}" href="https://attack.mitre.org/techniques/${id.replace('.', '/')}/" rel="noopener" title="${esc(id)}">${esc(name)}</a>`).join('')}</div></td></tr>`).join('');
+  return `<div class="panel"><h2>Known techniques (MITRE ATT&amp;CK)</h2><p class="desc">${g.t.length} techniques that <a href="https://attack.mitre.org/groups/${esc(a.mitre)}/" rel="noopener">MITRE ATT&amp;CK</a> has documented for ${esc(g.name)} from public reporting.${inNews.size ? ' Highlighted: also seen in this month’s news about the group.' : ''}</p><div class="table-wrap"><table class="ttp"><tbody>${rows}</tbody></table></div></div>`;
+}
 const readJSON = async (f, d) => { try { return JSON.parse(await fs.readFile(f, 'utf8')); } catch { return d; } };
 const urlKey = u => String(u).replace(/^https?:\/\/(www\.)?/i, '').replace(/[?#].*$/, '').replace(/\/$/, '').toLowerCase();
 const clip155 = s => s.length > 155 ? s.slice(0, 154).replace(/\s+\S*$/, '') + '…' : s;
@@ -122,7 +166,7 @@ ${rows.map((x, i) => `<tr><td class="num"><b>${i + 1}</b></td><td class="nowrap"
 </tbody></table></div></div>`;
 }
 
-export async function writeSite({ root, stories, kevList, info, epss = {}, poc = {}, ransomware, incidents = [], siteUrl = '' }) {
+export async function writeSite({ root, stories, kevList, info, epss = {}, poc = {}, ransomware, incidents = [], attack = null, profiles = {}, siteUrl = '' }) {
   const pub = path.join(root, 'public'); const now = Date.now();
   const base = siteUrl ? siteUrl.replace(/\/$/, '') + '/' : '';
   const urls = [''], lastmod = { '': now };
@@ -175,8 +219,9 @@ export async function writeSite({ root, stories, kevList, info, epss = {}, poc =
     await write(`actors/${sl}.html`, page({ siteUrl, pathName: `actors/${sl}.html`, title: `${a.name}${akaDistinct[0] ? ` (${akaDistinct[0]})` : ''} threat actor — news, CVEs & activity`, desc, body: `
 <p><a href="./">← All threat actors</a></p>
 <div class="panel"><h1 style="margin:0 0 4px;font-size:26px">${esc(a.name)}</h1><p class="desc">${esc(a.origin)} · also known as ${aka.map(esc).join(', ') || '—'}</p>
-<p>${esc(a.name)} is ${a.origin ? `a threat actor attributed to ${esc(a.origin)}` : 'a tracked threat actor'}${aka.length ? `, also tracked as ${aka.slice(0, 4).map(esc).join(', ')}` : ''}. Threat Recap found it in <strong>${list.length}</strong> news ${list.length === 1 ? 'story' : 'stories'} in the last 30 days and <strong>${year.length}</strong> in the past 12 months${last ? `, most recently on ${day(last)}` : ''}.${vendY.length ? ` Coverage most often involves ${vendY.slice(0, 3).map(([v]) => esc(v)).join(', ')}.` : ''}</p>
+<p>${esc(a.name)} is ${actorKind(a.origin)}${aka.length ? `, also tracked as ${aka.slice(0, 4).map(esc).join(', ')}` : ''}. Threat Recap found it in <strong>${list.length}</strong> news ${list.length === 1 ? 'story' : 'stories'} in the last 30 days and <strong>${year.length}</strong> in the past 12 months${last ? `, most recently on ${day(last)}` : ''}.${vendY.length ? ` Coverage most often involves ${vendY.slice(0, 3).map(([v]) => esc(v)).join(', ')}.` : ''}</p>
 <div class="chips"><a class="chip" href="${a.mitre ? `https://attack.mitre.org/groups/${a.mitre}/` : 'https://attack.mitre.org/groups/'}" rel="noopener">MITRE ATT&amp;CK${a.mitre ? ` ${a.mitre}` : ''}</a><a class="chip" href="https://www.google.com/search?q=${encodeURIComponent(`"${a.name}" threat report`)}" rel="noopener nofollow">Search reports</a>${searchLink(`actor:"${a.name}"`, up)}${rssLink(`feeds/actor-${sl}.xml`, up)}</div></div>
+${actorAbout(a, attack, profiles[a.name])}
 <div class="brief"><div class="tile"><div class="k">Stories · 30d</div><div class="v">${list.length}</div></div><div class="tile"><div class="k">Stories · 12 months</div><div class="v">${year.length}</div></div><div class="tile"><div class="k">Last seen in the news</div><div class="v" style="font-size:18px">${last ? day(last) : '—'}</div></div></div>
 <div class="grid-2"><div class="panel"><h2>Activity in the news (last 12 months)</h2>${monthlyBars(year, now)}</div>
 ${list.length ? `<div class="panel"><h2>Last 5 weeks</h2>${barsHtml(weekly(list, now))}</div>` : ''}
@@ -185,6 +230,7 @@ ${vendY.length ? `<div class="panel"><h2>Vendors in these stories</h2>${linkChip
 ${peers.length ? `<div class="panel"><h2>Often reported with</h2>${linkChips(peers, x => `${slug(x)}.html`)}</div>` : ''}
 ${mw.length ? `<div class="panel"><h2>Malware &amp; tools</h2>${barsHtml(mw)}</div>` : ''}
 ${att.length ? `<div class="panel"><h2>Likely ATT&amp;CK techniques</h2><div class="chips">${att.map(([t]) => `<a class="chip attack" href="https://attack.mitre.org/techniques/${t.replace('.', '/')}/" rel="noopener">${t}</a>`).join('')}</div><p class="desc">Keyword guesses from headlines, not confirmed attributions.</p></div>` : ''}</div>
+${mitreTechniques(a, attack, att)}
 <div class="panel"><h2>Timeline (last 30 days)</h2>${list.length ? `<ul class="rel">${list.map(storyLi).join('')}</ul>` : '<p class="muted">No stories in the last 30 days.</p>'}</div>
 ${earlier.length ? `<div class="panel"><h2>Earlier coverage</h2><ul class="rel">${earlier.slice(0, 40).map(histLi).join('')}</ul></div>` : ''}` }));
     addUrl(`actors/${sl}.html`, last);

@@ -21,6 +21,13 @@ const store = {
 const TAG_LABELS = { vuln: 'Vulnerability', zeroday: 'Zero-day', breach: 'Breach', apt: 'APT', ransomware: 'Ransomware', malware: 'Malware', supply: 'Supply chain', phishing: 'Phishing', ai: 'AI', law: 'Law & policy', research: 'Research', advisory: 'Advisory' };
 const TAG_ORDER = ['zeroday', 'breach', 'ransomware', 'apt', 'supply', 'malware', 'phishing', 'vuln', 'ai', 'law'];
 const ATTACK_NAMES = { T1190: 'Exploit Public-Facing Application', T1566: 'Phishing', T1486: 'Data Encrypted for Impact', T1567: 'Exfiltration Over Web Service', T1078: 'Valid Accounts', T1110: 'Brute Force', T1195: 'Supply Chain Compromise', T1189: 'Drive-by Compromise', T1204: 'User Execution', T1059: 'Command and Scripting Interpreter', T1055: 'Process Injection', T1574: 'Hijack Execution Flow', T1547: 'Boot or Logon Autostart Execution', T1053: 'Scheduled Task/Job', 'T1505.003': 'Web Shell', T1021: 'Remote Services', T1219: 'Remote Access Software', T1003: 'OS Credential Dumping', T1555: 'Credentials from Password Stores', T1539: 'Steal Web Session Cookie', T1621: 'MFA Request Generation', T1111: 'Multi-Factor Authentication Interception', T1068: 'Exploitation for Privilege Escalation', T1211: 'Exploitation for Defense Evasion', T1562: 'Impair Defenses', T1027: 'Obfuscated Files or Information', T1071: 'Application Layer Protocol', T1090: 'Proxy', T1498: 'Network Denial of Service', T1485: 'Data Destruction', T1657: 'Financial Theft', T1098: 'Account Manipulation', T1133: 'External Remote Services', T1210: 'Exploitation of Remote Services', T1601: 'Modify System Image' };
+// The ATT&CK tactic (the attacker's goal) for each keyword-guessed technique, in kill-chain order.
+const ATTACK_TACTIC = { T1566: 'Initial access', T1190: 'Initial access', T1195: 'Initial access', T1189: 'Initial access', T1078: 'Initial access', T1133: 'Initial access',
+  T1204: 'Execution', T1059: 'Execution', T1053: 'Execution', T1547: 'Persistence', T1574: 'Persistence', 'T1505.003': 'Persistence', T1098: 'Persistence',
+  T1068: 'Privilege escalation', T1055: 'Stealth', T1027: 'Stealth', T1211: 'Stealth', T1601: 'Stealth', T1562: 'Defense impairment',
+  T1110: 'Credential access', T1003: 'Credential access', T1555: 'Credential access', T1539: 'Credential access', T1621: 'Credential access', T1111: 'Credential access',
+  T1021: 'Lateral movement', T1210: 'Lateral movement', T1219: 'Command and control', T1071: 'Command and control', T1090: 'Command and control',
+  T1567: 'Exfiltration', T1486: 'Impact', T1485: 'Impact', T1498: 'Impact', T1657: 'Impact' };
 const TABS = [
   { id: 'latest', label: 'Latest', list: s => !s.b && !s.so },
   { id: 'mystack', label: 'My stack', list: s => !s.so && isMine(s) },
@@ -191,7 +198,7 @@ async function getJSON(name, fresh) {
 // Two stages, so the page appears quickly on phones and slow connections: first the last 7 days of news
 // and the core CVE data (~25% of the full size), then everything else in the background (D.rest).
 // Views that need the full data wait for D.rest; D.partial is true until it arrives.
-const emptyCves = () => ({ kev: [], kevIndex: {}, info: {}, epss: {}, recent: [], poc: {} });
+const emptyCves = () => ({ kev: [], kevIndex: {}, info: {}, epss: {}, recent: [], poc: {}, det: {} });
 async function loadAll(fresh = false) {
   const get = n => getJSON(n, fresh);
   const [news, core, rw, sources, meta] = await Promise.allSettled(['news-7d.json', 'cves-core.json', 'ransomware.json', 'sources.json', 'meta.json'].map(get));
@@ -201,7 +208,7 @@ async function loadAll(fresh = false) {
   const c = core.value;
   D.cves = c ? { ...emptyCves(), kev: c.kev, kevIndex: c.kevIndex, epss: c.epss,
     info: Object.fromEntries(Object.entries(c.sev || {}).map(([id, [s, v]]) => [id, { s, v }])),
-    poc: Object.fromEntries((c.pocIds || []).map(id => [id, { n: 1 }])) } : emptyCves();
+    poc: Object.fromEntries((c.pocIds || []).map(id => [id, { n: 1 }])), det: Object.fromEntries((c.detIds || []).map(id => [id, {}])) } : emptyCves();
   D.rw = rw.value || null;
   D.sources = sources.value || { sources: [] };
   D.meta = meta.value || { vendors: [], actors: [], groups: [], malware: [] };
@@ -689,6 +696,23 @@ function todayInHistory() {
   return D.otd.find(e => e.md === md) || null;
 }
 
+// Attacker techniques in the news: how often each ATT&CK technique was guessed from stories in the chosen
+// period, against the period before it, so a rise in (say) MFA bombing or ClickFix lures stands out.
+function techniquesPanel(since) {
+  const span = Date.now() - since, prevFrom = since - span, now = {}, prev = {};
+  for (const s of D.news.stories) {
+    if (s.so || !s.at?.length) continue;
+    const m = s.d >= since ? now : s.d >= prevFrom ? prev : null; if (!m) continue;
+    for (const t of s.at) m[t] = (m[t] || 0) + 1;
+  }
+  const rows = Object.entries(now).sort((a, b) => b[1] - a[1]).slice(0, 10); if (!rows.length) return '';
+  const max = rows[0][1], hasPrev = Object.keys(prev).length > 0;
+  return `<div class="panel"><h2>Attacker techniques in the news</h2><p class="desc">MITRE ATT&amp;CK techniques found in stories from the ${state.range === 1 ? 'last 24 hours' : `last ${state.range} days`}${hasPrev ? ', compared with the period before' : ''}. These are keyword guesses from headlines and summaries, not confirmed. Click one to see its stories.</p>
+    <div class="table-wrap"><table class="ttp-news"><thead><tr><th>Technique</th><th>Tactic</th><th class="num">Stories</th>${hasPrev ? '<th class="num">Trend</th>' : ''}</tr></thead><tbody>
+    ${rows.map(([t, n]) => { const p = prev[t] || 0, d = n - p;
+      return `<tr><td><button class="linkish" data-q="attack:${t}">${esc(ATTACK_NAMES[t] || t)}</button> <a class="muted ttp-id" href="https://attack.mitre.org/techniques/${t.replace('.', '/')}/" target="_blank" rel="noopener" title="Open on MITRE ATT&amp;CK">${t} ↗</a></td><td class="nowrap muted">${esc(ATTACK_TACTIC[t] || '')}</td><td class="num"><span class="bar-in" style="--w:${Math.round(n / max * 100)}%">${n}</span></td>${hasPrev ? `<td class="num nowrap ${d > 0 ? 'up' : d < 0 ? 'down' : 'muted'}">${d > 0 ? '+' : ''}${d || '='}</td>` : ''}</tr>`; }).join('')}
+    </tbody></table></div></div>`;
+}
 function renderListTab(tabId, extraTop = '') {
   const pred = TAB[tabId].list;
   const { list, terms } = filterStories(pred);
@@ -703,6 +727,7 @@ function renderListTab(tabId, extraTop = '') {
     if (ranked.length) top = `<div class="panel"><h2>Most-mentioned threat actors</h2><p class="desc">Names are matched using common aliases (e.g. Fancy Bear → APT28). Click to filter; ↗ opens the actor's profile page.</p><div class="chips">${ranked.map(([a, n]) => `<span class="chip-pair"><button class="chip actor" data-q="actor:&quot;${esc(a)}&quot;">${esc(a)} <span class="muted">${n}</span></button>${prof[a] ? `<a class="chip" href="actors/${prof[a].sl}.html" title="${esc(a)} profile${prof[a].o ? ' · ' + esc(prof[a].o) : ''}">↗</a>` : ''}</span>`).join('')}</div>
       <p class="desc" style="margin:10px 0 0"><a href="actors/">All ${D.meta.actors.length} threat actor profiles →</a> · <a href="https://attack.mitre.org/groups/" target="_blank" rel="noopener">MITRE ATT&amp;CK Groups</a> · <a href="https://malpedia.caad.fkie.fraunhofer.de/actors" target="_blank" rel="noopener">Malpedia</a></p></div>`;
   }
+  if (tabId === 'apt' && !state.q) top += techniquesPanel(since);
   if (tabId === 'malware' && !state.q) {
     const counts = {}; for (const s of D.news.stories) if (s.d >= since) for (const m of s.mw || []) counts[m] = (counts[m] || 0) + 1;
     const ranked = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 20);
@@ -838,6 +863,7 @@ function cveRow(id, { rank, why, side = '', mine = false, terms = [], mentions =
     c.s != null ? `<span class="sev ${c.v}" title="CVSS base score">${c.s} ${sevLabel[c.v] || ''}</span>` : '<span class="sev NONE" title="Not scored yet">Unscored</span>',
     c.kev ? `<span class="kev" title="In CISA's Known Exploited Vulnerabilities catalog since ${c.kev}">KEV</span>` : '',
     c.p ? `<span class="poc" title="Public exploit code exists">PoC</span>` : '',
+    D.cves.det?.[id] ? `<span class="det" title="Free detection content exists: a scan template, log rule or Metasploit module. Open the CVE for links.">Detect</span>` : '',
     c.k?.rw ? `<span class="rwflag" title="Known to be used in ransomware campaigns">Ransomware</span>` : '',
   ].join('');
   const epss = c.e ? `<span class="metric" title="FIRST EPSS: probability of exploitation in the next 30 days (percentile ${(c.e[1] * 100).toFixed(1)})"><b>${(c.e[0] * 100).toFixed(c.e[0] < 0.1 ? 2 : 1)}%</b> EPSS</span>` : '';
@@ -1033,7 +1059,8 @@ function openCve(id) {
     ${aiLine(id)}${fixSection(id)}
     <h3>Public exploits</h3>
     ${p?.n ? `<p class="desc">${p.n} GitHub repositor${p.n > 1 ? 'ies' : 'y'}; first seen ${fmtAgo(p.first)}. Exploit code is untrusted — read before running, only in a lab.</p><ul class="rel">${p.top.map(t => `<li><a href="${url(t.u)}" target="_blank" rel="noopener">${esc(t.n)}</a> <span class="muted">★${t.s} · ${fmtAgo(t.c)}</span>${t.d ? `<div class="muted" style="font-size:13px">${esc(t.d)}</div>` : ''}</li>`).join('')}</ul>` : p?.edb ? '<p>Listed on Exploit-DB.</p>' : '<p class="muted">No public exploit code found yet (checked twice a day).</p>'}
-    <h3>Detection &amp; scanning</h3>
+    <h3>How to detect it</h3>
+    ${detectionList(id)}
     <div class="links">
       <a href="${gh('repo:SigmaHQ/sigma ' + id)}" target="_blank" rel="noopener">Sigma rules</a>
       <a href="${gh('repo:projectdiscovery/nuclei-templates ' + id)}" target="_blank" rel="noopener">Nuclei templates</a>
@@ -1047,6 +1074,18 @@ function openCve(id) {
     <h3>In the news (${related.length})</h3>
     ${related.length ? `<ul class="rel">${related.map(s => `<li><a href="${url(s.u)}" target="_blank" rel="noopener">${esc(s.t)}</a> <span class="muted">— ${esc(s.s)}${s.r.length ? ` +${s.r.length}` : ''}, ${fmtAgo(s.d)}</span></li>`).join('')}</ul>` : '<p class="muted">No stories in the last 30 days.</p>'}
     <p><button class="linkish" data-q="cve:${id}" data-close>Search all stories for ${id} →</button></p>`);
+}
+// Real, free detection content for a CVE (detect.js): Nuclei scan templates, Sigma log rules, Metasploit modules.
+function detectionList(id) {
+  const d = D.cves.det?.[id];
+  const gh = (repo, p, branch = 'main') => `https://github.com/${repo}/blob/${branch}/${p.split('/').map(encodeURIComponent).join('/')}`;
+  if (!d) return '<p class="muted">No free scan template, detection rule or Metasploit module found for this CVE yet (checked daily). The searches below may still find vendor or community rules.</p>';
+  const li = (kind, title, href, extra = '') => `<li><span class="det-kind">${kind}</span><span><a href="${url(href)}" target="_blank" rel="noopener">${esc(title)}</a>${extra}</span></li>`;
+  return `<p class="desc">Free, public content to check whether you are exposed or being attacked. Run scanners and exploit modules only against systems you own or may test.</p><ul class="det-list">
+    ${(d.n || []).map(([name, p, sev]) => li('Scan', name, gh('projectdiscovery/nuclei-templates', p), ` <span class="muted">Nuclei${sev ? ` · ${esc(sev)}` : ''} · <code>nuclei -id ${esc(id)}</code></span>`)).join('')}
+    ${(d.s || []).map(([title, p]) => li('Detect', title, gh('SigmaHQ/sigma', p, 'master'), ' <span class="muted">Sigma rule</span>')).join('')}
+    ${(d.m || []).map(([name, full, type]) => li(type === 'exploit' ? 'Test' : 'Check', name, gh('rapid7/metasploit-framework', `modules/${full}.rb`, 'master'), ` <span class="muted">Metasploit ${esc(type || '')}</span>`)).join('')}
+  </ul><p class="desc" style="margin-top:0">More places to look:</p>`;
 }
 async function fillCvePlugins(id) {
   if (!TAB.plugins) return;                      // section hidden on this deployment
@@ -1406,7 +1445,7 @@ function storyPreview(s) {
     <span aria-hidden="true">·</span><time datetime="${new Date(s.d).toISOString()}" title="${esc(fmtFull(s.d))}">${esc(fmtFull(s.d))}</time></div>
   <h2 id="dr-title" class="pv-title"><a href="${url(s.u)}" target="_blank" rel="noopener">${esc(s.t)}</a></h2>
   ${tags || catBadges(s) ? `<div class="chips">${tags}<span class="cats">${catBadges(s)}</span></div>` : ''}
-  ${showImages() && s.im ? `<img class="pv-img" src="${url(s.im)}" alt="" loading="lazy" referrerpolicy="no-referrer" decoding="async" onerror="this.remove()">` : ''}
+  ${showImages() && s.im ? `<img class="pv-img" src="${url(s.im)}" alt="" loading="lazy" referrerpolicy="no-referrer" decoding="async">` : ''}
   ${s.x && !s.so ? `<p class="pv-sum" id="pv-sum">${esc(s.x)}</p>` : ''}
   ${s.ai ? `<p class="ai-note" title="AI-generated from the headline and summary; check the article"><span>Why it matters</span> ${esc(s.ai)}</p>` : ''}
   <a class="pv-read" href="${url(s.u)}" target="_blank" rel="noopener">Read the full article on ${esc(s.s)} <span aria-hidden="true">↗</span></a>
@@ -2324,7 +2363,7 @@ document.addEventListener('error', e => {
   const t = e.target; if (!(t instanceof HTMLImageElement)) return;
   if (t.closest('.thumb')) { const a = t.closest('.thumb'); a.closest('.story')?.classList.remove('has-thumb'); a.remove(); }
   else if (t.classList.contains('favicon')) { const sp = document.createElement('span'); sp.className = 'avatar'; sp.style.setProperty('--h', t.dataset.hue); sp.textContent = t.dataset.ini; t.replaceWith(sp); }
-  else if (t.classList.contains('flag')) t.remove();
+  else if (t.classList.contains('flag') || t.classList.contains('pv-img')) t.remove();
 }, true);
 document.addEventListener('change', e => { if (e.target.id === 'hide-read') { state.hideRead = e.target.checked; store.set('hideRead', state.hideRead); state.shown = PAGE; render(); } });
 

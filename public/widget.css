@@ -1,0 +1,27 @@
+/* Embeddable widget: kept apart from style.css so it stays tiny and looks the same on any host page. */
+:root { --bg: #fff; --text: #1c1d21; --muted: #6b6d74; --line: #e3e1da; --link: #1c1d21; --crit: #b3261e; --high: #c2570c; --med: #8a6d00; --good: #1d6b43; }
+:root[data-theme=dark] { --bg: #16171a; --text: #edebe6; --muted: #9a988f; --line: #2c2e33; --link: #edebe6; --crit: #ff8a80; --high: #ffab6e; --med: #e6c75a; --good: #74cf9d; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) { --bg: #16171a; --text: #edebe6; --muted: #9a988f; --line: #2c2e33; --link: #edebe6; --crit: #ff8a80; --high: #ffab6e; --med: #e6c75a; --good: #74cf9d; } }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: transparent; }
+body { font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); }
+.w { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.w-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 4px; }
+.w-brand { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; color: var(--text); text-decoration: none; }
+.w-title { color: var(--muted); font-size: 13px; }
+.w-list { list-style: none; margin: 0; padding: 0; }
+.w-list li { padding: 7px 0; border-bottom: 1px solid var(--line); }
+.w-list li:last-child { border-bottom: 0; }
+.w-list a { color: var(--link); text-decoration: none; }
+.w-list a:hover .w-id { text-decoration: underline; }
+.w-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.w-id { font: 600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.w-sev { font: 600 11px ui-monospace, monospace; padding: 0 5px; border-radius: 3px; color: #fff; background: var(--muted); }
+.w-sev.CRITICAL { background: var(--crit); } .w-sev.HIGH { background: var(--high); } .w-sev.MEDIUM { background: var(--med); }
+.w-flag { font: 600 10px ui-monospace, monospace; text-transform: uppercase; letter-spacing: .04em; color: var(--crit); }
+.w-what { display: block; margin-top: 2px; }
+.w-meta { display: block; color: var(--muted); font-size: 12px; }
+.w-empty { color: var(--muted); }
+.w-foot { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 8px; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.w-foot a { color: var(--text); font-weight: 600; text-decoration: none; }
+.compact .w-what, .compact .w-meta { display: none; }

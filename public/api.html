@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
+<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-AYpx0mu0/YS5eoruzBo/TI051j78IKniHMedhPHb7b4=' https://gc.zgo.at; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data:; connect-src 'self' https://*.goatcounter.com; frame-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https://buttondown.com; upgrade-insecure-requests"><meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>Data API &amp; RSS feeds · Threat Recap</title>
@@ -17,6 +17,20 @@
 <main class="wrap" id="main">
 <h1 style="font-size:26px">Data API &amp; RSS feeds</h1>
 <p>Everything on this site is built from plain static files that anyone can use for free: no key, no sign-up, CORS enabled. They're rebuilt about every 30 minutes, so checking more often than that just returns the same data. A check every 30 minutes is plenty. The <code>generated</code> timestamp in each file tells you when it last changed.</p>
+
+<div class="panel" id="widget"><h2>Embed on your site</h2><p class="desc">A small box with the latest actively exploited vulnerabilities (CISA KEV), for your website, intranet or team wiki. Free, no sign-up; it updates itself and sends nothing about your readers anywhere.</p>
+<div class="grid-2"><div>
+<pre>&lt;iframe src="https://threatrecap.com/widget.html?n=5"
+  width="360" height="430" style="border:0"
+  title="Latest exploited vulnerabilities"&gt;&lt;/iframe&gt;</pre>
+<p>Options, added to the address:</p>
+<ul>
+<li><code>n=10</code> number of CVEs (1 to 20)</li>
+<li><code>vendor=microsoft</code> only one vendor or product</li>
+<li><code>theme=light</code> or <code>theme=dark</code> (by default it follows the reader's setting)</li>
+<li><code>compact=1</code> one line per CVE</li>
+</ul></div>
+<div><iframe src="widget.html?n=4" width="360" height="400" style="border:0;max-width:100%" title="Preview: latest exploited vulnerabilities" loading="lazy"></iframe></div></div></div>
 
 <div class="panel"><h2>RSS feeds</h2><p class="desc">Add these to any feed reader, or to Slack/Teams with their RSS apps.</p>
 <div class="table-wrap"><table><tbody>
@@ -37,7 +51,7 @@
 <div class="panel"><h2>JSON files</h2>
 <div class="table-wrap"><table><thead><tr><th>File</th><th>Contents</th></tr></thead><tbody>
 <tr><td><a href="data/news.json">data/news.json</a></td><td><code>stories[]</code>: 30 days of merged stories. Keys: <code>id</code>, <code>t</code> title, <code>u</code> link, <code>s</code> source, <code>c</code> category, <code>d</code> published (ms), <code>f</code> first seen, <code>x</code> summary, <code>tg</code> tags, <code>cv</code> CVEs, <code>ac</code> actors, <code>ve</code> vendors, <code>at</code> ATT&amp;CK IDs, <code>mw</code> malware, <code>io</code> IOC count, <code>ai</code> AI note, <code>r</code> other outlets <code>[source, title, link, date]</code>, <code>b</code> bulk advisory, <code>so</code> social post</td></tr>
-<tr><td><a href="data/cves.json">data/cves.json</a></td><td><code>kev</code> latest KEV entries, <code>kevIndex</code> every KEV CVE → date added, <code>info</code> CVSS/description by CVE, <code>epss</code> [probability, percentile], <code>poc</code> public exploit repos, <code>recent</code> CVEs published in the last 4 days</td></tr>
+<tr><td><a href="data/cves.json">data/cves.json</a></td><td><code>kev</code> latest KEV entries, <code>kevIndex</code> every KEV CVE → date added, <code>info</code> CVSS/description by CVE, <code>epss</code> [probability, percentile], <code>poc</code> public exploit repos, <code>det</code> free detection content <code>{n: Nuclei templates, s: Sigma rules, m: Metasploit modules}</code>, <code>recent</code> CVEs published in the last 4 days</td></tr>
 <tr><td><a href="data/iocs.json">data/iocs.json</a></td><td>IOCs per story id: <code>h</code> hashes, <code>ip</code>, <code>d</code> domains, <code>u</code> URLs, <code>src</code> report link</td></tr>
 <tr><td><a href="data/ransomware.json">data/ransomware.json</a></td><td>30-day claim counts by group / country / sector, per-day totals, latest 300 claims (unverified)</td></tr>
 <tr><td><a href="data/breaches.json">data/breaches.json</a></td><td>Newest breaches loaded into Have I Been Pwned</td></tr>

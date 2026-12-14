@@ -15,6 +15,12 @@ export async function writeArchive({ root, items, recent, kevList, ransomwareYea
   const cache = path.join(root, 'cache', 'archive'), out = path.join(root, 'public', 'data', 'archive');
   await fs.mkdir(cache, { recursive: true }); await fs.mkdir(out, { recursive: true });
 
+  // The year of ransomware claims only comes from ransomware.live. When it is down or rate-limited
+  // (the build then falls back to RansomLook's last 500), keep the last good copy instead of showing 0.
+  const rwCache = path.join(cache, `ransomware-${year}.json`);
+  if (ransomwareYear?.length) await writeJSON(rwCache, ransomwareYear);
+  else ransomwareYear = await readJSON(rwCache, null);
+
   // 1. append what the live build saw
   const liveNews = {}, liveCves = {};
   for (const it of items) {

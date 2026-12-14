@@ -18,7 +18,8 @@ Threat Recap reads about 100 security news sites, research blogs and official ad
 - **Vulnerabilities**: new and actively exploited CVEs (CISA KEV), exploitation likelihood (EPSS), public proof-of-concept code, how to fix each one, and a "patch first" list ranked by real-world risk.
 - **Top of the decade**: the vulnerabilities that defined the last ten years, from EternalBlue and Log4Shell to this year's biggest.
 - **Ransomware tracker**: claims by group, country and sector, with a live world map. These are claims posted by criminal groups, not verified facts.
-- **Threat actors, vendors and ransomware groups**: a profile page for each.
+- **How to detect it**: for each CVE, the free Nuclei scan templates, Sigma detection rules and Metasploit modules that cover it.
+- **Threat actors, vendors and ransomware groups**: a profile page for each. Actor pages list the attack techniques MITRE ATT&CK has documented for the group, and the APT section shows which techniques are rising in the news.
 - **Breaches, zero-days, malware, supply-chain attacks and IOCs**, each in its own section.
 - **Archive**: every story and CVE since January 1.
 - **Made for you**: pick the products you use to get a personal feed, save stories, hide topics and get notifications. All of this is stored only in your browser.
@@ -27,6 +28,7 @@ Threat Recap reads about 100 security news sites, research blogs and official ad
 
 - **RSS feeds** for every section, vendor and threat actor, to use in a feed reader, Slack or Teams.
 - **Free JSON data** with no sign-up. See the [API page](https://threatrecap.com/api.html).
+- **A widget for your own site**: a small box with the latest exploited vulnerabilities, for intranets and team wikis. See [Embed on your site](https://threatrecap.com/api.html#widget).
 - **The recap by email** (optional): a weekly digest and a monthly recap. Sign up at the bottom of the site.
 - Installs as an app on phones and desktops, and works offline.
 
@@ -45,4 +47,4 @@ To run your own copy or change the sources, see [docs/SETUP.md](docs/SETUP.md).
 
 ## Credits
 
-Data comes from the publishers themselves and from CISA, NIST NVD, MITRE CVE, FIRST EPSS, nomi-sec/PoC-in-GitHub, Exploit-DB, ransomware.live, Have I Been Pwned, the GitHub Advisory Database and the Wayback Machine. Hackmanac's cyber-attack alerts come from its public Bluesky account. Some feeds (Black Hills InfoSec, LevelBlue SpiderLabs, Apple and Adobe bulletins, IFIN analysis) come from the public [IFIN news feed](https://news.ifin.network/). Site icons come from DuckDuckGo and flags from [flag-icons](https://github.com/lipis/flag-icons).
+Data comes from the publishers themselves and from CISA, NIST NVD, MITRE CVE, MITRE ATT&CK, ProjectDiscovery nuclei-templates, SigmaHQ, Rapid7 Metasploit, FIRST EPSS, nomi-sec/PoC-in-GitHub, Exploit-DB, ransomware.live, Have I Been Pwned, the GitHub Advisory Database and the Wayback Machine. Hackmanac's cyber-attack alerts come from its public Bluesky account. Some feeds (Black Hills InfoSec, LevelBlue SpiderLabs, Apple and Adobe bulletins, IFIN analysis) come from the public [IFIN news feed](https://news.ifin.network/). Site icons come from DuckDuckGo and flags from [flag-icons](https://github.com/lipis/flag-icons).

@@ -25,6 +25,10 @@ import { buildRadar } from './radar.js';
 import { buildAbuse } from './abusech.js';
 import { buildTicker } from './ticker.js';
 import { fetchGhsaRecent, buildTech, cpeNames, TECH_DAYS } from './tech.js';
+import { loadDetections, detectionsFor } from './detect.js';
+import { loadAttack } from './attack.js';
+import { applyCsp } from './csp.js';
+import { loadProfiles } from './profiles.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(ROOT, 'public', 'data');
@@ -776,6 +780,12 @@ async function main() {
   const poc = {}; for (const id of pocIds) if (pocCache[id]?.n) poc[id] = { n: pocCache[id].n, first: pocCache[id].first, top: pocCache[id].top };
   for (const s of stories) if (s.s === 'Exploit-DB' || s.r.some(r => r[0] === 'Exploit-DB')) for (const c of s.cv) (poc[c] ||= { n: 0, top: [] }).edb = 1;
   log(`PoC watch: checked ${checked}, ${Object.keys(poc).length} CVEs with public exploits`);
+  let det = {};
+  try {
+    const maps = await loadDetections({ root: ROOT, log, now });
+    det = detectionsFor([...new Set([...pocIds, ...kevList.map(k => k.id)])], maps);
+    log(`Detection: ${Object.keys(det).length} CVEs with Nuclei templates, Sigma rules or Metasploit modules (of ${Object.keys(maps.nuclei).length} / ${Object.keys(maps.sigma).length} / ${Object.keys(maps.msf).length} known)`);
+  } catch (e) { log('Detection links failed:', e.message); }
   const epss = await fetchEpss([...new Set([...wanted, ...recent.filter(r => r.sc?.s >= 7).map(r => r.id)])]);
   const info = {};
   for (const id of wanted) { const c = cveCache[id]; if (c) info[id] = { s: c.sc?.s, v: c.sc?.v, x: c.x, vp: cleanVp(c.vp), t: c.t, p: c.pub }; }
@@ -837,7 +847,7 @@ async function main() {
   const generated = Date.now();
   await writeJSON(path.join(OUT, 'news.json'), { generated, stories });
   await writeJSON(path.join(OUT, 'cves.json'), {
-    generated, kev: kevRecent, kevIndex, info, epss, poc, fix, ai: cveAi, ...(tech ? { tech } : {}),
+    generated, kev: kevRecent, kevIndex, info, epss, poc, det, fix, ai: cveAi, ...(tech ? { tech } : {}),
     recent: recent.sort((a, b) => b.p - a.p).slice(0, 1500).map(r => ({ id: r.id, p: r.p, x: r.x, s: r.sc?.s, v: r.sc?.v, cwe: r.cwe })),
   });
   // Smaller files for a fast first load (the site fetches these first and the rest in the background;
@@ -855,6 +865,7 @@ async function main() {
     generated, kev: kevRecent, kevIndex, epss,
     sev: Object.fromEntries(Object.entries(info).filter(([, i]) => i.s != null).map(([id, i]) => [id, [i.s, i.v]])),
     pocIds: Object.keys(poc).filter(id => poc[id].n || poc[id].edb),
+    detIds: Object.keys(det),
   });
   await writeJSON(path.join(OUT, 'version.json'), { generated });
   if (ransomware) { const { all30, year, ...rw } = ransomware; await writeJSON(path.join(OUT, 'ransomware.json'), rw); }
@@ -930,8 +941,13 @@ async function main() {
   await writeJSON(path.join(CACHE, 'feed-status.json'), { generated, sources: status.map(s => ({ n: s.n, ok: s.ok, err: s.err, fb: s.fb })) });
   try { const t = await writeArchive({ root: ROOT, items, recent, kevList, ransomwareYear: ransomware?.year, hibpAll, sources, clip }); log(`Archive: ${t.news} news items, ${t.cves} CVEs, ${t.rw} ransomware claims, ${t.kev} KEV, ${t.hibp} HIBP this year`); } catch (e) { log('Archive failed:', e.message); }
   await writeDigestPage({ stories: stories.filter(s => !s.so), kevList, info, epss, ransomware }); // after the archive: the monthly recap reads it
-  const pages = await writeSite({ root: ROOT, stories, kevList, info, epss, poc, ransomware, incidents, siteUrl: process.env.SITE_URL || '' });
+  let attack = null;
+  let profiles = {};
+  try { profiles = await loadProfiles({ root: ROOT, log }); } catch (e) { log('Actor profiles failed:', e.message); }
+  try { attack = await loadAttack({ root: ROOT, log }); } catch (e) { log('MITRE ATT&CK failed:', e.message); }
+  const pages = await writeSite({ root: ROOT, stories, kevList, info, epss, poc, ransomware, incidents, attack, profiles, siteUrl: process.env.SITE_URL || '' });
   log(`Static pages: ${pages}`);
+  try { const n = await applyCsp(path.join(ROOT, 'public'), { pushApi: process.env.PUSH_API || '' }); log(`Security headers: CSP on ${n} changed pages`); } catch (e) { log('CSP failed:', e.message); }
   log(`Done in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 }
 
