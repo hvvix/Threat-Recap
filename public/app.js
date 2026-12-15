@@ -283,13 +283,13 @@ function parseQuery(q) {
     if (m[1]) terms.push({ f: m[1].toLowerCase(), v: m[2].toLowerCase() });
     else if (m[3] && ['cve', 'actor', 'vendor', 'source', 'author', 'tag', 'attack', 'src', 'malware', 'cat', 'topic'].includes(m[3].toLowerCase())) terms.push({ f: m[3].toLowerCase(), v: m[4].toLowerCase() });
     else if (m[5]) terms.push({ f: 'topic', v: m[5].toLowerCase() });
-    else terms.push({ v: (m[6] || m[3] && `${m[3]}:${m[4]}` || m[7]).toLowerCase() });
+    else { const v = (m[6] || m[3] && `${m[3]}:${m[4]}` || m[7]).toLowerCase(); terms.push(/\w-\w/.test(v) && !/^cve-\d/.test(v) ? { v, alt: v.replace(/-/g, ' ') } : { v }); }
   }
   return terms;
 }
 function matches(s, terms) {
-  for (const { f, v } of terms) {
-    if (!f) { if (!haystack(s).includes(v)) return false; continue; }
+  for (const { f, v, alt } of terms) {
+    if (!f) { const h = haystack(s); if (!h.includes(v) && !(alt && h.includes(alt))) return false; continue; }
     const inList = list => list.some(x => x.toLowerCase().includes(v));
     if (f === 'cve' && !inList(s.cv)) return false;
     if (f === 'actor' && !inList(s.ac)) return false;
@@ -305,7 +305,7 @@ function matches(s, terms) {
   return true;
 }
 function highlight(text, terms) {
-  const words = terms.filter(t => !t.f && t.v.length > 1).map(t => t.v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const words = terms.filter(t => !t.f && t.v.length > 1).flatMap(t => t.alt ? [t.v, t.alt] : [t.v]).map(v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const safe = esc(text);
   if (!words.length) return safe;
   return safe.replace(new RegExp(`(${words.map(w => esc(w)).join('|')})`, 'gi'), '<mark>$1</mark>');
@@ -584,7 +584,26 @@ function pageHead(t) {
   if (t === 'latest' && !state.q) return '';
   const title = state.q ? `Results for “${esc(state.q)}”` : esc(TAB[t].label);
   const sub = state.q ? `Searching ${t === 'latest' ? 'all stories' : TAB[t].label}` : TAB_INFO[t] || '';
-  return `<div class="page-head"><div><h1>${icon(state.q ? 'list' : t)}${title}</h1><p>${esc(sub)}</p></div>${state.q ? '<button class="save" id="clear-search">Clear search</button>' : ''}</div>`;
+  return `<div class="page-head"><div><h1>${icon(state.q ? 'list' : t)}${title}</h1><p>${esc(sub)}</p></div>${state.q ? '<button class="save" id="clear-search">Clear search</button>' : ''}</div>${state.q ? searchEverywhere(t) : ''}`;
+}
+// A search looks everywhere at once: profile pages that match, and how many results each section has,
+// so a search typed on a tab with nothing to show still points to where the matches are.
+const EVERYWHERE = ['latest', 'zeroday', 'breach', 'apt', 'malware', 'research', 'advisory', 'iocs'];
+function searchEverywhere(cur) {
+  const terms = parseQuery(state.q); if (!terms.length) return '';
+  const since = Date.now() - state.range * DAY;
+  const recent = D.news.stories.filter(s => s.d >= since && matches(s, terms));
+  const counts = EVERYWHERE.map(id => [id, recent.filter(TAB[id].list).length]);
+  const cveId = plainCveQuery(state.q);
+  const free = terms.filter(x => !x.f).map(x => x.alt || x.v).join(' ');
+  const cveN = cveId ? 1 : free.length >= 3 ? new Set([...(D.cves.kev || []).filter(k => `${k.id} ${k.v} ${k.p} ${k.n || ''}`.toLowerCase().includes(free)).map(k => k.id),
+    ...(D.cves.recent || []).filter(r => `${r.id} ${r.x || ''}`.toLowerCase().includes(free)).map(r => r.id)]).size : 0;
+  if (cveN) counts.splice(1, 0, ['cves', cveN]);
+  const hits = counts.filter(([, n]) => n > 0);
+  const prof = cveId ? '' : profileBox(state.q);
+  const range = state.range === 1 ? 'the last 24 hours' : `the last ${state.range} days`;
+  const chips = hits.map(([id, n]) => `<button class="chip${id === cur ? ' on' : ''}" data-tab-go="${id}">${esc(id === 'latest' ? 'All news' : TAB[id].label)} <span class="muted">${n}</span></button>`).join('');
+  return `<div class="everywhere">${prof}${hits.length ? `<div class="ew-row"><span class="ew-label">Found in</span><div class="chips">${chips}</div></div>` : `<p class="muted ew-none">No stories or CVEs match in ${esc(range)}${prof ? ', but the profile above has the background and older coverage' : ''}.${state.range < 30 ? ' <button class="linkish" data-range="30">Search 30 days</button>' : ''}</p>`}</div>`;
 }
 
 // ---------- right rail ----------
@@ -732,7 +751,7 @@ function renderListTab(tabId, extraTop = '') {
   const pred = TAB[tabId].list;
   const { list, terms } = filterStories(pred);
   const cveId = plainCveQuery(state.q);
-  const cveBox = (cveId ? cvePanelInline(cveId) : '') + (state.q && !cveId ? profileBox(state.q) : '');
+  const cveBox = cveId ? cvePanelInline(cveId) : '';
   let top = '';
   const since = Date.now() - state.range * DAY;
   if (tabId === 'apt' && !state.q) {

@@ -956,3 +956,11 @@ dl.facts dd { margin: 0; }
 .profile-hit .ph-kind { font: 600 10.5px/1.8 var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .profile-hit .ph-go { margin-inline-start: auto; color: var(--link); font-weight: 600; }
 .profile-hit:hover strong { text-decoration: underline; }
+/* Search everywhere: profile matches and per-section counts under the results heading */
+.everywhere { margin: -6px 0 16px; }
+.everywhere .profile-hits { margin-bottom: 10px; }
+.ew-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.ew-label { font: 600 11px/1.8 var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.everywhere button.chip { cursor: pointer; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--text); }
+.everywhere .chip.on { border-color: var(--accent); color: var(--accent); }
+.ew-none { margin: 0; }
