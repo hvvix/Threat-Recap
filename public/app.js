@@ -2520,7 +2520,7 @@ if (/iPhone|iPad|iPod/.test(navigator.userAgent) && !installed() && !store.get('
 
 // ---------- breaking-news ticker ----------
 // A TV-style bar along the bottom: the topic everyone is writing about right now (found by build.js,
-// e.g. "Microsoft IIS"), new CISA KEV entries, new public exploits and big breaches (data/ticker.json).
+// e.g. "Microsoft IIS", which goes first), new CISA KEV entries, new public exploits and big breaches (data/ticker.json).
 // It pauses on hover, on keyboard focus and with its pause button; with reduced motion it shows one
 // headline at a time instead of scrolling. ✕ hides it until the lead story changes.
 const BK_KIND = { exploit: 'Exploited', kev: 'CISA KEV', poc: 'Exploit code', breach: 'Breach', patch: 'Patch', ransom: 'Ransomware', news: 'News' };
@@ -2536,7 +2536,7 @@ async function initTicker(fresh = false) {
   if (!bar) {
     bar = document.createElement('div');
     bar.id = 'breaking'; bar.className = 'breaking'; bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Breaking security news');
-    bar.innerHTML = `<div class="bk-flag"><span class="bk-dot" aria-hidden="true"></span><span class="bk-word">Breaking</span><span class="bk-topic" translate="no"></span></div>
+    bar.innerHTML = `<div class="bk-flag"><span class="bk-dot" aria-hidden="true"></span><span class="bk-word">Breaking news</span></div>
       <div class="bk-track"><ul class="bk-list"></ul></div>
       <div class="bk-ctl"><button class="bk-btn" data-bk="prev" aria-label="Previous headline" title="Previous headline">‹</button><button class="bk-btn" data-bk="next" aria-label="Next headline" title="Next headline">›</button><button class="bk-btn" data-bk="pause" aria-pressed="false"></button><button class="bk-btn" data-bk="close" aria-label="Hide the breaking news bar" title="Hide until there is new breaking news">✕</button></div>`;
     document.body.append(bar);
@@ -2550,10 +2550,6 @@ async function initTicker(fresh = false) {
     BK.still.addEventListener?.('change', () => bkRender());
   }
   bar.dataset.sig = sig;
-  const top = T.topics?.[0];
-  const tEl = $('.bk-topic', bar);
-  tEl.textContent = lead; tEl.hidden = !lead;
-  if (top) tEl.title = `${top.n} headlines from ${top.outlets} outlets in the last 4 days${top.cves?.length ? ` · ${top.cves.join(', ')}` : ''}`;
   BK.items = items; BK.i = 0;
   bar.hidden = false; document.body.classList.add('has-breaking');
   bkRender();
@@ -2563,7 +2559,7 @@ function bkItem(i, copy) {
   const href = story ? storyLink(i.sid) : i.cve ? `${location.pathname}#${i.cve}` : i.u || '#';
   const data = story ? ` data-story="${esc(i.sid)}"` : i.cve ? ` data-cve="${esc(i.cve)}"` : '';
   const ago = i.d ? ` <span class="bk-ago">${fmtAgo(i.d)}</span>` : '';
-  return `<li><a href="${url(href)}"${data}${story || i.cve ? '' : ' target="_blank" rel="noopener"'}${copy ? ' tabindex="-1"' : ''}><span class="bk-k bk-${i.k}">${BK_KIND[i.k]}</span>${i.tp && i.tp !== $('#breaking .bk-topic')?.textContent ? `<span class="bk-tp" translate="no">${esc(i.tp)}</span>` : ''}<span class="bk-t">${esc(i.t)}</span>${ago}</a></li>`;
+  return `<li><a href="${url(href)}"${data}${story || i.cve ? '' : ' target="_blank" rel="noopener"'}${copy ? ' tabindex="-1"' : ''}><span class="bk-k bk-${i.k}">${BK_KIND[i.k]}</span><span class="bk-t">${esc(i.t)}</span>${ago}</a></li>`;
 }
 function bkRender() {
   const bar = $('#breaking'); if (!bar || bar.hidden) return;

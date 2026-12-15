@@ -881,8 +881,6 @@ body.has-breaking .install-tip { bottom: calc(env(safe-area-inset-bottom, 0px) +
 .bk-flag::after { content: ""; position: absolute; inset-block: 0; inset-inline-end: -12px; width: 12px; background: #d4231c; clip-path: polygon(0 0, 100% 50%, 0 100%); }
 :root[dir="rtl"] .bk-flag::after { clip-path: polygon(100% 0, 0 50%, 100% 100%); }
 .bk-dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; animation: bk-blink 1.4s ease-in-out infinite; }
-.bk-topic { background: #fff; color: #b3160f; padding: 3px 7px; border-radius: 3px; letter-spacing: .02em; text-transform: none; font-family: var(--mono, monospace); font-size: 12.5px; }
-.bk-topic[hidden] { display: none; }
 .bk-track { flex: 1; min-width: 0; overflow: hidden; display: flex; align-items: center; padding-inline-start: 18px;
   -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 18px, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, transparent 0, #000 18px, #000 calc(100% - 24px), transparent); }
 .bk-list, .bk-copy ul { display: flex; align-items: center; margin: 0; padding: 0; list-style: none; white-space: nowrap; }
@@ -900,7 +898,6 @@ body.has-breaking .install-tip { bottom: calc(env(safe-area-inset-bottom, 0px) +
 .bk-k { flex: none; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 3px 6px; border-radius: 3px; background: #3a3a3a; color: #fff; }
 .bk-exploit { background: #d4231c; } .bk-kev { background: #b45309; } .bk-poc { background: #7c3aed; } .bk-breach { background: #0e7490; }
 .bk-ransom { background: #9d174d; } .bk-patch { background: #15803d; }
-.bk-tp { flex: none; font-size: 12px; color: #ffb4a8; font-family: var(--mono, monospace); }
 .bk-ago { color: #a8a6a0; font-size: 12px; font-weight: 400; }
 .breaking.still .bk-track { padding-inline-end: 8px; }
 .breaking.still .bk-list { min-width: 0; }
@@ -916,9 +913,9 @@ body.has-breaking .install-tip { bottom: calc(env(safe-area-inset-bottom, 0px) +
 @media (max-width: 640px) {
   :root { --bk-h: 36px; }
   .breaking { font-size: 13px; }
-  .bk-word { display: none; }
   .bk-flag { padding-inline: 10px; }
-  .bk-ago, .bk-tp { display: none; }
+  .bk-ago { display: none; }
+  .bk-flag { font-size: 11.5px; letter-spacing: .04em; }
 }
 @media (prefers-reduced-motion: reduce) { .bk-dot { animation: none; } }
 @media print { .breaking { display: none !important; } body.has-breaking { padding-bottom: 0; } }
