@@ -25,7 +25,9 @@ zero-day zero-days 0-day data breach breaches breached ransomware malware threat
 least most nearly almost about around some many several dozens hundreds thousands other another first last top big biggest largest major latest
 says said warns warn urges emergency servers server users user customers million billion thousand under target targets targeted
 remote code execution rce flaw-in hit hits hitting high severity release releases released issue issues out ships rushes
-us u.s uk eu government gov federal agency agencies state states`.split(/\s+/));
+us u.s uk eu government gov federal agency agencies state states
+missing improper authorization authentication unauthenticated bypass injection overflow buffer cross-site scripting xss sql csrf ssrf
+allows allow allowing could can via privilege escalation denial service disclosure information arbitrary file upload path traversal`.split(/\s+/));
 
 const kindOf = (title, tags = []) => {
   const t = title || '';
@@ -56,7 +58,8 @@ const matcher = term => caps(term)
   : new RegExp(`\\b${term.replace(/[.+]/g, '\\$&')}\\b`, 'i');
 
 export function findTopics(stories, now) {
-  const all = headlines(stories.filter(s => !s.so));
+  // Vendor bulletins (s.b: APPLE-SA-…, Chromium CVE-… lines) are not news coverage.
+  const all = headlines(stories.filter(s => !s.so && !s.b));
   const hotFrom = now - HOT_DAYS * DAY;
   const recent = all.filter(h => h.d >= hotFrom && h.d <= now + HOUR);
   const older = all.filter(h => h.d < hotFrom);
@@ -88,6 +91,9 @@ export function findTopics(stories, now) {
     const hits = recent.filter(h => re.test(h.t));
     const outlets = new Set(hits.map(h => h.o)).size;
     if (hits.length < 5 || outlets < 3) continue;
+    // One story syndicated by many outlets (e.g. a takedown of Akira's hosting) is not a running topic:
+    // it needs at least 3 separate stories.
+    if (new Set(hits.map(h => h.s.id)).size < 3) continue;
     const base = older.filter(h => re.test(h.t)).length;
     const expected = base / spanOld * HOT_DAYS;
     const spike = hits.length / (expected + 1);
@@ -139,7 +145,9 @@ export function buildTickerData({ stories, cves, breaches, now = Date.now() }) {
     // A story belongs to the topic when its own headline names it, or most of its outlets' headlines do
     // (big merged roundups like Patch Tuesday mention everything once).
     const ts = news.filter(s => {
-      if (now - s.d > TOPIC_DAYS * DAY) return false;
+      if (now - s.d > TOPIC_DAYS * DAY || s.b) return false;
+      // Only security news about the topic (not "Apple delays Watch features").
+      if (kindOf(s.t, s.tg) === 'news' && !s.tg.some(g => ['vuln', 'zeroday', 'breach', 'ransomware', 'malware', 'apt', 'supply'].includes(g))) return false;
       const hs = [s.t, ...s.r.map(r => r[1])];
       return t.re.test(s.t) || hs.filter(h => t.re.test(h)).length >= Math.max(2, hs.length / 2);
     });
@@ -198,9 +206,12 @@ export function buildTickerData({ stories, cves, breaches, now = Date.now() }) {
   const rest = items.filter(i => !i.tp && (seen[i.k] = (seen[i.k] || 0) + 1) <= (per[i.k] ?? 99));
   const fromTopics = items.filter(i => i.tp && (used[i.tp] = (used[i.tp] || 0) + 1) <= (caps[topics.findIndex(t => t.name === i.tp)] ?? 0));
   const out = [...fromTopics, ...rest].slice(0, MAX_ITEMS).map(({ _s, ...it }) => it);
+  // A topic only leads the bar if it actually fills part of it.
+  const shown = topics.filter(t => out.filter(i => i.tp === t.name).length >= 3);
+  for (const i of out) if (i.tp && !shown.some(t => t.name === i.tp)) delete i.tp;
   return {
     generated: now,
-    topics: topics.map(t => ({ name: t.name, alias: t.alias, n: t.n, outlets: t.outlets, cves: t.cves })),
+    topics: shown.map(t => ({ name: t.name, alias: t.alias, n: t.n, outlets: t.outlets, cves: t.cves })),
     items: out,
   };
 }
