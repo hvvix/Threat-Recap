@@ -443,7 +443,16 @@ function setSaveButton(el, s) {
   el.innerHTML = `${icon('bookmark')}<span class="lbl${el.classList.contains('icon-only') ? ' sr' : ''}">${sv ? 'Saved' : 'Save'}</span>`;
 }
 function storyList(stories, terms, { groupByDay = state.sort === 'new', hero = false } = {}) {
-  if (!stories.length) return `<div class="empty">No stories match${state.q ? ` “${esc(state.q)}”` : ''}. ${state.range < 30 ? 'Try a longer time range.' : ''}</div>`;
+  if (!stories.length) {
+    // A quiet actor or vendor: point to its profile (background, timeline, older coverage) and the archive
+    // instead of a bare "no stories".
+    const prof = state.q ? profileMatches(state.q, 1)[0] : null;
+    const range = state.range === 1 ? 'the last 24 hours' : `the last ${state.range} days`;
+    if (prof) return `<div class="empty empty-prof"><p>No news about <strong>${esc(prof.n)}</strong> in ${esc(range)}.</p>
+      <p><a class="btn-go" href="${url(prof.href)}">Open the ${esc(prof.kind.toLowerCase())} profile →</a> <span class="muted">background, known operations, older coverage</span></p>
+      <p class="muted">${state.range < 30 ? '<button class="linkish" data-range="30">Search 30 days</button> · ' : ''}<button class="linkish" data-tab-go="archive">Search the archive</button></p></div>`;
+    return `<div class="empty">No stories match${state.q ? ` “${esc(state.q)}”` : ''}. ${state.range < 30 ? 'Try a longer time range. ' : ''}${state.q ? '<button class="linkish" data-tab-go="archive">Search the archive</button>' : ''}</div>`;
+  }
   const view = settings.density || 'cards';
   let html = '', lastDay = '';
   let list = stories;
