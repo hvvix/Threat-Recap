@@ -734,16 +734,19 @@ function techniquesPanel(since) {
 }
 // A search for a threat actor, ransomware group or vendor also offers its profile page, so a quiet group
 // (no stories in the chosen period) still turns up: "anonymous sudan", "Fancy Bear", actor:"APT28".
-function profileBox(q) {
-  const norm = x => String(x).toLowerCase().replace(/[^a-z0-9]/g, '');
+function profileMatches(q, max = 4) {
   const raw = q.replace(/^\s*(actor|vendor|group|malware):/i, '').replace(/["“”]/g, '').trim(), k = norm(raw);
-  if (k.length < 3) return '';
+  if (k.length < 3 || !D.meta) return [];
   const hit = (...names) => names.some(n => { const v = norm(n); return v === k || (k.length >= 4 && v.startsWith(k)); });
   const found = [
     ...(D.meta.actors || []).filter(a => hit(a.n, ...(a.al || []))).map(a => ({ kind: 'Threat actor', n: a.n, href: `actors/${a.sl}.html`, extra: a.o })),
     ...(D.meta.groups || []).filter(g => hit(g.n)).map(g => ({ kind: 'Ransomware group', n: g.n, href: `groups/${g.sl}.html`, extra: g.c ? `${g.c} claims` : '' })),
     ...(D.meta.vendors || []).filter(v => hit(v.n)).map(v => ({ kind: 'Vendor', n: v.n, href: `vendors/${v.sl}.html`, extra: '' })),
-  ].slice(0, 4);
+  ].slice(0, max);
+  return found;
+}
+function profileBox(q) {
+  const found = profileMatches(q);
   if (!found.length) return '';
   return `<div class="panel profile-hits">${found.map(f => `<a class="profile-hit" href="${url(f.href)}"><span class="ph-kind">${esc(f.kind)}</span> <strong>${esc(f.n)}</strong>${f.extra ? ` <span class="muted">· ${esc(f.extra)}</span>` : ''} <span class="ph-go">Open profile →</span></a>`).join('')}</div>`;
 }
@@ -2308,9 +2311,48 @@ function setQuery(q, { switchTab = true } = {}) {
 
 // ---------- events ----------
 let qTimer;
-$('#q').addEventListener('input', e => { clearTimeout(qTimer); const v = e.target.value; $('#q-clear').hidden = !v; $('#kbd-slash').hidden = !!v; qTimer = setTimeout(() => setQuery(v), 140); });
-$('#q').addEventListener('keydown', e => { if (e.key === 'Escape') { setQuery(''); e.target.blur(); } if (e.key === 'Enter') { const id = plainCveQuery(e.target.value); if (id) openCve(id); } });
-$('#q-clear').addEventListener('click', () => { setQuery(''); $('#q').focus(); });
+$('#q').addEventListener('input', e => { clearTimeout(qTimer); const v = e.target.value; $('#q-clear').hidden = !v; $('#kbd-slash').hidden = !!v; qTimer = setTimeout(() => { setQuery(v); suggest(v); }, 140); });
+$('#q').addEventListener('keydown', e => {
+  const box = $('#q-suggest'), items = box && !box.hidden ? $$('#q-suggest [data-sg]') : [];
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && items.length) {
+    e.preventDefault(); sgActive = (sgActive + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items.forEach((x, i) => x.classList.toggle('on', i === sgActive)); items[sgActive].scrollIntoView({ block: 'nearest' }); return;
+  }
+  if (e.key === 'Escape') { if (box && !box.hidden) { closeSuggest(); return; } setQuery(''); e.target.blur(); }
+  if (e.key === 'Enter') {
+    if (sgActive >= 0 && items[sgActive]) { e.preventDefault(); items[sgActive].click(); return; }
+    closeSuggest(); const id = plainCveQuery(e.target.value); if (id) openCve(id);
+  }
+});
+$('#q').addEventListener('focus', e => { if (e.target.value.trim()) suggest(e.target.value); });
+document.addEventListener('click', e => { if (!e.target.closest('.search')) closeSuggest(); else if (e.target.closest('#q-suggest [data-sg]')) setTimeout(closeSuggest, 0); });
+$('#q-clear').addEventListener('click', () => { setQuery(''); closeSuggest(); $('#q').focus(); });
+
+// ---------- search suggestions (dropdown while typing) ----------
+// Profiles, a CVE, the best-matching headlines and where else the search has results, so you can jump
+// straight to something. Arrow keys move, Enter opens, Esc closes.
+let sgActive = -1;
+function closeSuggest() { const box = $('#q-suggest'); if (box) box.hidden = true; sgActive = -1; $('#q')?.setAttribute('aria-expanded', 'false'); }
+function suggest(q) {
+  let box = $('#q-suggest');
+  if (!box) { box = document.createElement('div'); box.id = 'q-suggest'; box.className = 'suggest'; box.setAttribute('role', 'listbox'); box.hidden = true; $('.search').append(box); $('#q').setAttribute('aria-controls', 'q-suggest'); }
+  sgActive = -1;
+  q = q.trim(); if (q.length < 2 || !D.news) return closeSuggest();
+  const terms = parseQuery(q), groups = [];
+  const cveId = plainCveQuery(q);
+  if (cveId) groups.push(['CVE', [`<button class="sg" data-sg data-cve="${cveId}"><span class="sg-main"><strong>${cveId}</strong></span><span class="sg-meta">${kevById?.get(cveId) ? 'Exploited in the wild · ' : ''}open details</span></button>`]]);
+  const prof = cveId ? [] : profileMatches(q, 5);
+  if (prof.length) groups.push(['Profiles', prof.map(f => `<a class="sg" data-sg href="${url(f.href)}"><span class="sg-main"><span class="sg-kind">${esc(f.kind)}</span> <strong>${esc(f.n)}</strong></span>${f.extra ? `<span class="sg-meta">${esc(f.extra)}</span>` : ''}</a>`)]);
+  const all = D.news.stories.filter(s => !s.so && matches(s, terms));
+  const top = all.slice().sort((a, b) => b.r.length - a.r.length || b.d - a.d).slice(0, 5).sort((a, b) => b.d - a.d);
+  if (top.length) groups.push(['Stories', top.map(s => `<a class="sg" data-sg href="${url(s.u)}" target="_blank" rel="noopener"><span class="sg-main">${highlight(s.t, terms)}</span><span class="sg-meta">${esc(s.s)}${s.r.length ? ` +${s.r.length}` : ''} · ${fmtAgo(s.d)}</span></a>`)]);
+  const counts = EVERYWHERE.map(id => [id, all.filter(TAB[id].list).length]).filter(([, n]) => n);
+  if (counts.length) groups.push(['Sections', [`<div class="sg-chips">${counts.map(([id, n]) => `<button class="sg chip" data-sg data-tab-go="${id}">${esc(id === 'latest' ? 'All news' : TAB[id].label)} <span class="muted">${n}</span></button>`).join('')}</div>`]]);
+  if (!groups.length) box.innerHTML = `<div class="sg-empty">Nothing matches “${esc(q)}”. Try fewer words or a different spelling.</div>`;
+  else box.innerHTML = groups.map(([h, rows]) => `<div class="sg-group"><div class="sg-h">${esc(h)}</div>${rows.join('')}</div>`).join('') +
+    `<div class="sg-foot">${all.length} ${all.length === 1 ? 'story' : 'stories'} match · <kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> open · <kbd>Esc</kbd> close</div>`;
+  box.hidden = false; $('#q').setAttribute('aria-expanded', 'true');
+}
 // Theme buttons live in the header and in Settings (which is created later), so one shared listener.
 document.addEventListener('click', e => { const b = e.target.closest('[data-theme-set]'); if (b) applyTheme(b.dataset.themeSet); });
 applyTheme(document.documentElement.dataset.theme || 'system');

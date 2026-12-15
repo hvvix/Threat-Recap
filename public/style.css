@@ -964,3 +964,19 @@ dl.facts dd { margin: 0; }
 .everywhere button.chip { cursor: pointer; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--text); }
 .everywhere .chip.on { border-color: var(--accent); color: var(--accent); }
 .ew-none { margin: 0; }
+/* Search suggestions dropdown */
+.suggest { position: absolute; top: calc(100% + 6px); inset-inline: 0; z-index: 60; max-height: min(70vh, 560px); overflow-y: auto; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 6px; box-shadow: 0 12px 32px rgba(0,0,0,.18); padding: 6px 0; }
+.suggest[hidden] { display: none; }
+.sg-group + .sg-group { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.sg-h { font: 600 10.5px/1.8 var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 4px 14px 2px; }
+.suggest .sg { display: flex; align-items: baseline; gap: 4px 12px; width: 100%; padding: 7px 14px; border: 0; background: none; text-align: start; color: var(--text); text-decoration: none; font: inherit; font-size: 14px; cursor: pointer; }
+.suggest .sg:hover, .suggest .sg.on { background: var(--accent-soft); }
+.sg-main { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sg-meta { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.sg-kind { font: 600 10.5px/1 var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.sg-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 14px 6px; }
+.suggest .sg.chip { width: auto; flex: none; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 13px; }
+.sg-empty { padding: 10px 14px; color: var(--muted); font-size: 14px; }
+.sg-foot { border-top: 1px solid var(--line); margin-top: 4px; padding: 6px 14px 2px; font-size: 12px; color: var(--muted); }
+.search .suggest kbd { position: static; transform: none; font-size: 10.5px; margin: 0 1px; }
+@media (max-width: 640px) { .sg-meta { display: none; } }
