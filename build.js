@@ -953,7 +953,7 @@ async function main() {
   await writeDigestPage({ stories: stories.filter(s => !s.so), kevList, info, epss, ransomware }); // after the archive: the monthly recap reads it
   let profiles = {};
   try { profiles = await loadProfiles({ root: ROOT, log, galaxy: galaxy || undefined }); } catch (e) { log('Actor profiles failed:', e.message); }
-  const pages = await writeSite({ root: ROOT, stories, kevList, info, epss, poc, ransomware, incidents, attack, profiles, iocs: iocOut, siteUrl: process.env.SITE_URL || '' });
+  const pages = await writeSite({ root: ROOT, stories, kevList, info, epss, poc, det, fix, cveAll: cveCache, ransomware, incidents, attack, profiles, iocs: iocOut, siteUrl: process.env.SITE_URL || '' });
   log(`Static pages: ${pages}`);
   try { const n = await applyCsp(path.join(ROOT, 'public'), { pushApi: process.env.PUSH_API || '' }); log(`Security headers: CSP on ${n} changed pages`); } catch (e) { log('CSP failed:', e.message); }
   log(`Done in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
