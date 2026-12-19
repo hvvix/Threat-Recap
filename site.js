@@ -282,7 +282,7 @@ ${earlier.length ? `<div class="panel"><h2>Earlier coverage</h2><ul class="rel">
     addUrl(`actors/${sl}.html`, last);
   }
   actorRows.sort((x, y) => y.n - x.n || y.y - x.y || x.a.name.localeCompare(y.a.name));
-  await write('actors/index.html', page({ siteUrl, pathName: 'actors/', title: 'Threat actors', desc: 'APT and cybercrime groups tracked by Threat Recap, with aliases and their latest activity in the news.', body: `
+  await write('actors/index.html', page({ siteUrl, pathName: 'actors/', title: 'Threat actor database: APT, ransomware & hacker groups list', desc: 'APT and cybercrime groups tracked by Threat Recap, with aliases and their latest activity in the news.', body: `
 <h1 style="font-size:24px">Threat actors</h1><p class="desc">Ranked by stories in the last 30 days. Aliases from vendor naming schemes (Microsoft, CrowdStrike, Mandiant…) are merged.</p>
 <div class="panel"><div class="table-wrap"><table><thead><tr><th>Actor</th><th>Origin</th><th>Also known as</th><th>Stories · 30d</th><th>12 months</th><th>Last seen</th></tr></thead><tbody>
 ${actorRows.map(({ a, n, y, last }) => `<tr><td><a href="${slug(a.name)}.html"><strong>${esc(a.name)}</strong></a></td><td class="nowrap">${esc(a.origin)}</td><td><div class="clamp">${a.aliases.filter(x => x !== a.name).slice(0, 5).map(esc).join(', ')}</div></td><td class="num">${n}</td><td class="num">${y}</td><td class="nowrap">${last ? day(last) : '<span class="muted">—</span>'}</td></tr>`).join('')}
@@ -361,27 +361,38 @@ ${vendorRows.map(v => `<tr><td><a href="${slug(v.name)}.html"><strong>${esc(v.na
     });
     const active = rows.filter(r => r.vs30.length).sort((a, b) => b.vs30.length - a.vs30.length);
     const quiet = rows.filter(r => !r.vs30.length).sort((a, b) => b.e.last - a.e.last);
+    const normName = x => String(x).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const sameName = (x, y) => { const a = normName(x), b = normName(y); return a === b || `the${a}` === b || a === `the${b}`; };
     const otherActive = sl => active.filter(r => r.sl !== sl).slice(0, 10).map(r => [r.g, r.vs30.length]);
     for (const r of [...active, ...quiet]) {
       const { sl, e, g, vs30, pool, n12 } = r, up = '../', isActive = vs30.length > 0;
+      const actorPage = ACTOR_INFO.find(x => [x.name, ...x.aliases].some(n => sameName(n, g)));
       const nameRe = new RegExp(`(?<![\\w-])${g.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\d+$/, '\\d*')}(?![\\w-])`, 'i');
-      const recentNews = g.length >= 4 ? main.filter(s => nameRe.test(`${s.t} ${s.x}`)) : [];
+      // A name that is an ordinary word ("Syntax", "Play", "Interlock") only counts right next to "ransomware",
+      // "gang", "group" and the like, so a story about a VS Code syntax theme is not listed as news about the group.
+      // Other names still need a ransomware-type word somewhere in the story.
+      const gRe = g.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\d+$/, '\\d*');
+      const RCTX = '(?:ransomware|ransom|extortion|gang|group|crew|cartel|operators?|affiliates?|hackers?|leak site|data leak)';
+      const wordName = /^[A-Za-z]+$/.test(g);
+      const nearRe = new RegExp(`(?<![\\w-])${gRe}(?=[ -]${RCTX}\\b)|\\b(?:ransomware|extortion)(?: (?:group|gang|crew|operation|operators?))? ${gRe}(?![\\w-])`, 'i');
+      const aboutGroup = t => wordName ? nearRe.test(t) : nameRe.test(t) && /ransom|extort|leak|breach|attack|hack|gang|group|victim|claim/i.test(t);
+      const recentNews = g.length >= 4 ? main.filter(s => aboutGroup(`${s.t} ${s.x}`)) : [];
       const seenU = new Set(recentNews.map(s => urlKey(s.u)));
-      const olderNews = g.length >= 4 ? history.filter(h => h.d < cut30 && !seenU.has(urlKey(h.u)) && /ransom|leak|extort|claim|breach|attack|gang|group/i.test(h.t) && nameRe.test(h.t)).slice(0, 20) : [];
+      const olderNews = g.length >= 4 ? history.filter(h => h.d < cut30 && !seenU.has(urlKey(h.u)) && aboutGroup(h.t)).slice(0, 20) : [];
       const daily = {}; for (const v of vs30) { const k = day(v.d); daily[k] = (daily[k] || 0) + 1; }
       const days = []; for (let i = 29; i >= 0; i--) { const k = day(now - i * DAY); days.push([k, daily[k] || 0]); }
       const max = Math.max(1, ...days.map(d => d[1]));
       const ctry = count(pool.map(v => v.c).filter(Boolean)), sect = count(pool.map(v => v.a).filter(a => a && a !== 'Not Found'));
       const months = monthsBack(now).map(m => [m, e.months[m] || 0]);
       const topC = ctry.slice(0, 3).map(([c]) => country(c));
-      const desc = clip155(`${g} ransomware group: ${vs30.length} claimed ${vs30.length === 1 ? 'victim' : 'victims'} in the last 30 days, ${n12} in the past year${topC.length ? `, mostly in ${topC.join(', ')}` : ''}. Latest claim ${day(e.last)}.`);
-      await write(`groups/${sl}.html`, page({ siteUrl, pathName: `groups/${sl}.html`, title: `${g} ransomware group — claimed victims & news`, desc, body: `
+      const desc = clip155(`${g} is a ransomware and data-extortion hacker group. ${vs30.length} claimed ${vs30.length === 1 ? 'victim' : 'victims'} in the last 30 days, ${n12} in the past year${topC.length ? `, mostly in ${topC.join(', ')}` : ''}. Latest claim ${day(e.last)}.`);
+      await write(`groups/${sl}.html`, page({ siteUrl, pathName: `groups/${sl}.html`, title: `${g} ransomware gang: victims, leak site claims & news`, desc, body: `
 <p><a href="./">← All ransomware groups</a></p>
 <div class="note">Figures are unverified claims posted on the group's leak site (via ${esc(ransomware.source)}). Victim websites are not linked.</div>
 ${isActive ? '' : `<div class="note">No new claims from ${esc(g)} in the last 30 days. Its last claim was on ${day(e.last)}; the figures below cover the past year.</div>`}
 <div class="panel"><h1 style="margin:0 0 4px;font-size:26px">${esc(g)}</h1>
 <p>${esc(g)} ${isActive ? 'is an active ransomware or extortion group' : 'is a ransomware or extortion group that has gone quiet'}. It claimed <strong>${vs30.length}</strong> ${vs30.length === 1 ? 'victim' : 'victims'} on its leak site in the last 30 days and <strong>${n12}</strong> in the past 12 months${ctry.length ? `, most often in ${topC.map(esc).join(', ')}` : ''}${sect.length ? `, and in sectors such as ${sect.slice(0, 3).map(([a]) => esc(a)).join(', ')}` : ''}.</p>
-<div class="chips"><a class="chip" href="https://www.ransomware.live/group/${encodeURIComponent(g)}" rel="noopener">ransomware.live profile</a><a class="chip" href="https://www.google.com/search?q=${encodeURIComponent(`"${g}" ransomware analysis`)}" rel="noopener nofollow">Search analysis</a></div></div>
+<div class="chips"><a class="chip" href="https://www.ransomware.live/group/${encodeURIComponent(g)}" rel="noopener">ransomware.live profile</a>${actorPage ? `<a class="chip" href="${up}actors/${slug(actorPage.name)}.html">${esc(actorPage.name)} threat actor profile</a>` : ''}<a class="chip" href="https://www.google.com/search?q=${encodeURIComponent(`"${g}" ransomware analysis`)}" rel="noopener nofollow">Search analysis</a></div></div>
 <div class="brief"><div class="tile"><div class="k">Claims · 30d</div><div class="v">${vs30.length}</div></div><div class="tile"><div class="k">Claims · 12 months</div><div class="v">${n12}</div></div><div class="tile"><div class="k">Countries</div><div class="v">${ctry.length}</div></div><div class="tile"><div class="k">Latest claim</div><div class="v" style="font-size:18px">${day(e.last)}</div></div></div>
 ${isActive ? `<div class="panel"><h2>Claims per day</h2><div class="cols"><span class="ymax">${max}</span>${days.map(([d, n]) => `<div class="col" title="${d}: ${n}"><i style="height:${(n / max) * 100}%"></i></div>`).join('')}</div><div class="cols-axis"><span>${days[0][0]}</span><span>${days.at(-1)[0]}</span></div></div>` : ''}
 <div class="panel"><h2>Claims per month</h2>${barsHtml(months, monthLabel)}</div>
