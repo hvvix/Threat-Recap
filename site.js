@@ -48,6 +48,12 @@ const histLi = s => `<li><a href="${esc(s.u)}" rel="noopener">${esc(s.t)}</a> <s
 const linkChips = (entries, href) => entries.length ? `<div class="chips">${entries.map(([n, c]) => `<a class="chip" href="${href(n)}">${esc(n)}${c ? ` <span class="muted">${c}</span>` : ''}</a>`).join('')}</div>` : '';
 
 // "a pro-Russia hacktivist group", "a cybercrime group", "a threat actor attributed to China".
+// Short label for page titles: "North Korea hacker group", "cybercrime group", "hacktivist group".
+function actorTitleKind(origin = '') {
+  const m = origin.match(/^(Hacktivist|Cybercrime)\b/i);
+  if (m) return `${m[1].toLowerCase()} group`;
+  return origin && !/unknown/i.test(origin) ? `${origin} hacker group` : 'threat actor';
+}
 function actorKind(origin = '') {
   const m = origin.match(/^(Hacktivist|Cybercrime)\s*(?:\((.+)\))?$/i);
   if (m) return `a ${m[2] && m[1].toLowerCase() === 'hacktivist' ? `${esc(m[2])} ` : ''}${m[1].toLowerCase()} group${m[2] && m[1].toLowerCase() === 'cybercrime' ? ` linked to ${esc(m[2])}` : ''}`;
@@ -259,7 +265,7 @@ export async function writeSite({ root, stories, kevList, info, epss = {}, poc =
     const head = list[0] || earlier[0];
     const desc = clip155(`${a.name}${akaDistinct.length ? ` (aka ${akaDistinct.slice(0, 2).join(', ')})` : ''}${a.origin ? `, ${a.origin}` : ''}: ${list.length} news ${list.length === 1 ? 'story' : 'stories'} in 30 days, ${year.length} in the past year.${head ? ` Latest: ${head.t}` : ''}`);
     await write(`feeds/actor-${sl}.xml`, rss({ title: `${a.name} · Threat Recap`, link: `${base}actors/${sl}.html`, desc: `News mentioning ${a.name}`, items: list.map(storyItem) }));
-    await write(`actors/${sl}.html`, page({ siteUrl, pathName: `actors/${sl}.html`, title: `${a.name}${akaDistinct[0] ? ` (${akaDistinct[0]})` : ''} threat actor — news, CVEs & activity`, desc, body: `
+    await write(`actors/${sl}.html`, page({ siteUrl, pathName: `actors/${sl}.html`, title: `${a.name}${akaDistinct[0] ? ` (${akaDistinct[0]})` : ''}: ${actorTitleKind(a.origin)} — profile, news & TTPs`, desc, body: `
 <p><a href="./">← All threat actors</a></p>
 <div class="panel"><h1 style="margin:0 0 4px;font-size:26px">${esc(a.name)}</h1><p class="desc">${esc(a.origin)} · also known as ${aka.map(esc).join(', ') || '—'}</p>
 <p>${esc(a.name)} is ${actorKind(a.origin)}${aka.length ? `, also tracked as ${aka.slice(0, 4).map(esc).join(', ')}` : ''}. Threat Recap found it in <strong>${list.length}</strong> news ${list.length === 1 ? 'story' : 'stories'} in the last 30 days and <strong>${year.length}</strong> in the past 12 months${last ? `, most recently on ${day(last)}` : ''}.${vendY.length ? ` Coverage most often involves ${vendY.slice(0, 3).map(([v]) => esc(v)).join(', ')}.` : ''}</p>
@@ -304,10 +310,10 @@ ${actorRows.map(({ a, n, y, last }) => `<tr><td><a href="${slug(a.name)}.html"><
     const cves = count(list.flatMap(s => s.cv)).slice(0, 20);
     const actorsY = count(year.flatMap(s => s.ac).filter(x => actorNames.has(x))).slice(0, 10);
     const head = list.find(s => !s.b) || earlier[0];
-    const desc = clip155(`${name} security: ${kevAll.length ? `${kevAll.length} actively exploited CVEs (CISA KEV), ` : ''}${list.filter(s => !s.b).length} news ${list.filter(s => !s.b).length === 1 ? 'story' : 'stories'} in 30 days, ${year.length} in the past year.${head ? ` Latest: ${head.t}` : ''}`);
+    const desc = clip155(`Latest ${name} vulnerabilities, cyber attacks and security news, updated every 4 hours. ${kevAll.length ? `${kevAll.length} actively exploited CVEs (CISA KEV), ` : ''}${list.filter(s => !s.b).length} news ${list.filter(s => !s.b).length === 1 ? 'story' : 'stories'} in 30 days, ${year.length} in the past year.${head ? ` Latest: ${head.t}` : ''}`);
     const patchFirst = vendorPatchFirst({ re, list, kevList, info, epss, poc, now });
     await write(`feeds/vendor-${sl}.xml`, rss({ title: `${name} security news · Threat Recap`, link: `${base}vendors/${sl}.html`, desc: `Security news, advisories and CVEs for ${name}`, items: list.map(storyItem) }));
-    await write(`vendors/${sl}.html`, page({ siteUrl, pathName: `vendors/${sl}.html`, title: `${name} security news, vulnerabilities & exploited CVEs`, desc, body: `
+    await write(`vendors/${sl}.html`, page({ siteUrl, pathName: `vendors/${sl}.html`, title: `${name} vulnerabilities & CVEs today: exploited bugs, attacks & security news`, desc, body: `
 <p><a href="./">← All vendors</a></p>
 <div class="panel"><h1 style="margin:0 0 4px;font-size:26px">${esc(name)}</h1><p class="desc">Security news, advisories and exploited vulnerabilities.</p>
 <p>Threat Recap tracked <strong>${list.filter(s => !s.b).length}</strong> ${esc(name)} news ${list.filter(s => !s.b).length === 1 ? 'story' : 'stories'} and <strong>${list.filter(s => s.b).length}</strong> advisories in the last 30 days, and <strong>${year.length}</strong> stories in the past 12 months${last ? ` (latest ${day(last)})` : ''}. ${kev.length ? `CISA lists ${kevAll.length} ${esc(name)} vulnerabilities as exploited in the wild${kev90 ? `, ${kev90} added in the last 90 days` : ''}.` : `No ${esc(name)} vulnerabilities were found in the CISA exploited list.`}${actorsY.length ? ` Threat actors named alongside ${esc(name)}: ${actorsY.slice(0, 3).map(([x]) => esc(x)).join(', ')}.` : ''}</p>
@@ -438,7 +444,10 @@ ${quiet.map(r => `<tr><td><a href="${r.sl}.html"><strong>${esc(r.g)}</strong></a
     const kinds = count((inc.events || []).map(e => KIND[e.k] || e.k)).slice(0, 4).map(([k, n]) => `${n} ${k.toLowerCase()}`);
     const others = liveStories.filter(x => x.id !== inc.id).slice(0, 6);
     const ve = inc.ve || [], ac = inc.ac || [];
-    await write(`stories/${inc.id}.html`, page({ siteUrl, pathName: `stories/${inc.id}.html`, title: inc.title, desc: clip155(`${inc.title}: timeline of ${inc.n} reports from ${inc.outlets} outlets, ${day(inc.first)} to ${day(inc.last)}${ve.length ? `, covering ${ve.slice(0, 3).join(', ')}` : ''}.`), body: `
+    // Search titles for CVE story lines lead with the CVE ID, which is what people type.
+    const cveId = /^cve-cve-/.test(inc.id) ? inc.id.slice(4).toUpperCase() : '';
+    const seoTitle = cveId && !inc.title.toUpperCase().includes(cveId) ? `${cveId}: ${inc.title}` : inc.title;
+    await write(`stories/${inc.id}.html`, page({ siteUrl, pathName: `stories/${inc.id}.html`, title: cveId ? `${seoTitle} — exploit, PoC & patch news` : seoTitle, desc: clip155(`${seoTitle}: timeline of ${inc.n} reports from ${inc.outlets} outlets, ${day(inc.first)} to ${day(inc.last)}${ve.length ? `, covering ${ve.slice(0, 3).join(', ')}` : ''}.`), body: `
 <p><a href="./">← All developing stories</a></p>
 ${live ? '' : `<div class="note">This story is no longer developing. The timeline ends on ${day(inc.last)}.</div>`}
 <p class="hero-label">${live ? 'Developing story' : 'Story timeline'}</p><h1 style="font-size:34px;margin:0 0 8px">${esc(inc.title)}</h1>
