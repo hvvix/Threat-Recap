@@ -93,6 +93,7 @@ public/index.html + app.js read those files; no server code or database.
 
 ## Yearly reports, timelines and the version checker
 
+- From December 1 to January 31 a strip under the top bar links to the summary of the year (`yearNotice()` in `layout.js`). On December 31, between noon and 9 PM their time, every push subscriber gets one alert about it (`yearMsg()` in `push.js`; who got it is kept in `cache/push-state.json`).
 - `/2026/` and `/2026/ransomware.html` are rebuilt on every update from `cache/archive`. A new year starts automatically in February; earlier years stay online as final versions. For a share picture add `public/og-<year>.png` and `public/og-<year>-ransomware.png` (1200×630); without them the standard one is used.
 - `/timelines/` pages come from the list `STORIES` in `timelines.js`. Add an entry (name, headline pattern, start date, short introduction) for a new big story. Coined names such as "NemesIIS" that many outlets use are picked up automatically, without an introduction.
 - `/affected/` uses the version ranges in the official CVE records. After the first deploy it takes a few updates until all records are read; until then unread CVEs are shown as "check by hand".

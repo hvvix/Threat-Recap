@@ -1096,3 +1096,12 @@ a.tab:hover { color: var(--text); }
 .api pre { background: var(--surface-2); padding: 12px; border-radius: 8px; overflow-x: auto; font: 13px/1.5 var(--mono); }
 @media print { body[data-up] .top, body[data-up] .side, body[data-up] .tabs { display: none; } .shell.page { display: block; padding: 0; } }
 .search input::-webkit-search-cancel-button { display: none; }   /* the search box has its own clear button */
+
+/* ---------- "summary of the year" strip under the top bar ---------- */
+.notice { display: flex; align-items: center; gap: 12px; max-width: 1920px; margin: 0 auto; padding: 10px clamp(16px, 2.5vw, 36px); box-sizing: border-box; background: var(--surface); border-bottom: 1px solid var(--line); font-size: 14px; line-height: 1.45; }
+.notice p { margin: 0; flex: 1; color: var(--text-2); }
+.notice strong { color: var(--text); }
+.notice a { color: var(--accent); font-weight: 600; white-space: nowrap; }
+.notice button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 14px; width: 36px; height: 36px; flex: none; margin-inline-end: -10px; }
+.notice button:hover { color: var(--text); }
+@media print { .notice { display: none; } }

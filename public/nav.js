@@ -88,6 +88,13 @@ const exploreItems = review => [
 ];
 window.TRNav = { LABELS, NAV_GROUPS, icon, exploreItems };
 
+// The "summary of the year" strip: closing it or opening the summary hides it until the next one.
+document.addEventListener('click', e => {
+  const n = e.target.closest('#notice'); if (!n || !e.target.closest('a, button')) return;
+  try { localStorage.setItem('cih.notice', n.dataset.year); } catch {}
+  if (e.target.closest('button')) n.remove();
+});
+
 const { up, hide = '', review = '', path = '' } = document.body.dataset;
 if (up === undefined) return;      // the home page draws its own menu, with counts
 const off = new Set(hide.split(' ')), here = x => path.startsWith(x.href) || (x.href === 'digest.html' && path === 'monthly.html');

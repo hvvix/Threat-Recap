@@ -14,7 +14,7 @@ import { TACTICS } from './attack.js';
 import { collectTimelines, writeTimelines } from './timelines.js';
 import { archiveYears, writeYear } from './year.js';
 import { writeCompare } from './compare.js';
-import { page, setLayout } from './layout.js';
+import { page, setLayout, yearNotice, NOTICE_SEEN } from './layout.js';
 
 const DAY = 864e5;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -678,7 +678,7 @@ ${ctryRows.map(r => `<tr><td><a href="${r.sl}.html"><strong>${esc(r.name)}</stro
     malware: [...new Set(stories.flatMap(s => s.mw || []))],
     categories: CATEGORIES.map(([c, l]) => ({ c, l })),
     products: PRODUCTS.map(([n, k]) => ({ n, k, ...(prodRows.some(r => r.name === n) ? { sl: slug(n) } : {}) })),
-    review: reviewYear || undefined,
+    review: reviewYear || undefined, notice: yearNotice('', now) || undefined,
     timelines: topics.map(t => ({ n: t.name, id: t.id })),
   }));
 
@@ -692,6 +692,7 @@ ${ctryRows.map(r => `<tr><td><a href="${r.sl}.html"><strong>${esc(r.name)}</stro
     await fs.writeFile(idx, html.replace(/(<meta property="og:image" content=")[^"]*(")/, `$1${base}og.png$2`).replace(/(<meta property="og:url" content=")[^"]*(")/, `$1${base}$2`).replace(/(<link rel="canonical" href=")[^"]*(")/, `$1${base}$2`)
       // Real headlines in the HTML for search engines and no-JS readers; app.js replaces #view when it starts.
       .replace(/<!--prerender-->[\s\S]*?<!--\/prerender-->/, () => `<!--prerender-->${homeSnapshot(main, kevList, now, reviewYear)}<!--/prerender-->`)
+      .replace(/<!--notice-->[\s\S]*?<!--\/notice-->/, () => { const n = yearNotice('', now); return `<!--notice-->${n && n + NOTICE_SEEN}<!--/notice-->`; })
       // Structured data needs absolute addresses.
       .replace(/"url":"\.\/"/, () => `"url":${JSON.stringify(base)}`).replace(/"target":"\.\/\?q=/, () => `"target":${JSON.stringify(base + '?q=').slice(0, -1)}`));
 

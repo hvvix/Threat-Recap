@@ -10,6 +10,7 @@
 //   major    stories covered by 5+ outlets
 //   morning  one summary a day, 7-11 AM in the subscriber's time zone
 //   latest   one summary of each update's new stories (not at night)
+// Every subscriber also gets one message a year, on December 31, when the summary of the year is ready.
 // Subscriptions come from the push Worker (push/worker.js). What was already sent is remembered in
 // cache/push-state.json, so each item is pushed once.
 //
@@ -20,6 +21,7 @@
 //   node push.js --test sends a test message to every subscriber
 
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { healthLine } from './health.js';
@@ -49,8 +51,8 @@ async function subscribers() {
   return r.json();
 }
 // Returns false when the subscription is gone (it's then removed from the Worker).
-async function send(s, msg, urgency = 'normal') {
-  try { await webpush.sendNotification(s.sub, JSON.stringify(msg), { TTL: 6 * 3600, urgency }); return true; }
+async function send(s, msg, urgency = 'normal', hours = 6) {
+  try { await webpush.sendNotification(s.sub, JSON.stringify(msg), { TTL: hours * 3600, urgency }); return true; }
   catch (e) {
     if (e.statusCode === 404 || e.statusCode === 410) { await fetch(`${PUSH_API}/subscriptions/${s.id}`, { method: 'DELETE', headers: auth }); return false; }
     log(`send failed (${e.statusCode || e.message})`); return true;
@@ -177,6 +179,18 @@ const morningMsg = (() => {
   return label => ({ title: `☀️ Morning recap · ${label}`, body: `Last 24 h: ${parts.join(' · ')}${top ? `\nTop: ${cut(top.t, 100)}` : ''}`, url: SITE, tag: 'morning' });
 })();
 
+// Summary of the year: one message per subscriber, whatever they picked, on December 31 between noon and 9 PM in
+// their time zone (or in the first two days of January if no update ran then). yearSent is written to disk before each
+// message goes out, so a run that stops halfway can miss someone but never sends twice.
+const yearSent = Object.fromEntries(Object.entries(state?.year || {}).map(([y, ids]) => [y, new Set(ids)]));
+function yearDue(s) {
+  const t = localTime(s.tz || 'UTC'); if (!t || t.hour < 12 || t.hour >= 21) return 0;
+  const [y, m, d] = t.date.split('-').map(Number), year = m === 12 && d === 31 ? y : m === 1 && d <= 2 ? y - 1 : 0;
+  return year && existsSync(path.join(ROOT, 'public', String(year), 'index.html')) && !yearSent[year]?.has(s.id) ? year : 0;
+}
+const yearMsg = y => ({ title: `${y} in cybersecurity`, body: 'The summary of the year is here: the biggest stories, exploited CVEs, breaches and ransomware.', url: `${SITE}${y}/`, tag: `year-${y}` });
+const yearState = () => Object.fromEntries(Object.entries(yearSent).map(([y, ids]) => [y, [...ids]]));
+
 // Headlines of this update's new stories: most covered first, then newest.
 const latestMsg = fresh.length ? (() => {
   const top = fresh.slice().sort((a, b) => b.r.length - a.r.length || b.d - a.d).slice(0, 3);
@@ -201,9 +215,12 @@ if (process.argv.includes('--test')) {
   process.exit(0);
 }
 
-const subs = state ? await subscribers() : [];
-let sent = 0, removed = 0, mornings = 0, latests = 0;
+const subs = await subscribers();
+let sent = 0, removed = 0, mornings = 0, latests = 0, years = 0;
 for (const s of subs) {
+  const year = yearDue(s);
+  // Without a record of earlier runs (first run, or the cache was lost) nothing is sent: this could be a repeat.
+  if (!state) { if (year) (yearSent[year] ||= new Set()).add(s.id); continue; }
   const mine = s.topics.includes('cve') && s.cves?.length ? followMsgs(s.cves) : [], told = new Set(mine.map(x => x.id));
   const out = [...mine];
   // The general KEV and exploit alerts are left out when they would only repeat a followed CVE.
@@ -216,6 +233,12 @@ for (const s of subs) {
     if (process.env.PUSH_DEBUG) log(`  -> ${s.id.slice(0, 8)}: ${m.title}`);          // titles only, for diagnosing
     if (!(await send(s, m, urgency))) { removed++; alive = false; break; }
     sent++;
+  }
+  if (year && alive) {
+    (yearSent[year] ||= new Set()).add(s.id);
+    await fs.writeFile(STATE, JSON.stringify({ ...state, year: yearState() }));
+    if (process.env.PUSH_DEBUG) log(`  -> ${s.id.slice(0, 8)}: ${yearMsg(year).title}`);
+    if (await send(s, yearMsg(year), 'normal', 48)) years++; else { removed++; alive = false; }
   }
   // The morning recap doesn't count towards the per-update limit.
   const t = s.topics.includes('morning') && alive && localTime(s.tz || 'UTC');
@@ -242,5 +265,5 @@ now.attacked = [...new Set([...now.attacked, ...(state?.attacked || [])])].slice
 
 // Remember what was seen (recent items only, so the file stays small).
 await fs.mkdir(path.dirname(STATE), { recursive: true });
-await fs.writeFile(STATE, JSON.stringify({ ...now, morning: subs.length ? morning : morningSent, at: Date.now() }));
-log(`${subs.length} subscribers · new: ${newKev.length} KEV, ${zeroDays.length} zero-day, ${newPocs.length} exploits, ${bigBreaches.length} big breaches, ${majors.length} major, ${newClaims.length} claims, ${fresh.length} stories · sent ${sent} alerts + ${mornings} morning recaps + ${latests} latest-news summaries, removed ${removed}`);
+await fs.writeFile(STATE, JSON.stringify({ ...now, morning: subs.length ? morning : morningSent, year: yearState(), at: Date.now() }));
+log(`${subs.length} subscribers · new: ${newKev.length} KEV, ${zeroDays.length} zero-day, ${newPocs.length} exploits, ${bigBreaches.length} big breaches, ${majors.length} major, ${newClaims.length} claims, ${fresh.length} stories · sent ${sent} alerts + ${mornings} morning recaps + ${latests} latest-news summaries + ${years} year summaries, removed ${removed}`);

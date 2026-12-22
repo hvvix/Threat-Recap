@@ -546,6 +546,11 @@ function renderTabs() {
      <div class="side-foot">Counts show the last 24 hours. Press <kbd>Ctrl</kbd> <kbd>K</kbd> to jump anywhere.</div>`;
   $('#tabs-m').innerHTML = TABS.map(t => `<button class="tab" role="tab" data-tab="${t.id}" aria-selected="${state.tab === t.id}">${icon(t.id)}${t.label}${badge(t.id)}</button>`).join('') +
     exploreItems(D.meta?.review).map(x => `<a class="tab" href="${x.href}">${x.label}</a>`).join('');
+  // The live site has this strip in its HTML already; a local build gets it here.
+  if (D.meta?.notice && !renderTabs.noticed) {
+    renderTabs.noticed = true; let seen = null; try { seen = localStorage.getItem('cih.notice'); } catch {}
+    if (!document.getElementById('notice') && !D.meta.notice.includes(`data-year="${seen}"`)) document.querySelector('header.top').insertAdjacentHTML('afterend', D.meta.notice);
+  }
 }
 function pageHead(t) {
   if (t === 'latest' && !state.q) return '';
