@@ -84,6 +84,8 @@ GitHub Advisory Database ──────►    supply.json
 world-atlas ───────────────────►    world.json          map shapes (built once)
                      site.js ─► public/actors|vendors|groups/*.html, feeds/*.xml, sitemap.xml
                    digest.js ─► public/digest.html (this week), public/monthly.html (last month)
+                   layout.js ─► the shared top bar, menu and footer of every page except the home page
+                                (top bar and footer come from public/index.html, the menu from public/nav.js)
 public/index.html + app.js read those files; no server code or database.
 ```
 

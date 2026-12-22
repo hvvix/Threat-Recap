@@ -10,6 +10,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { page, setLayout } from './layout.js';
+import { archiveYears } from './year.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DATA = path.join(ROOT, 'public', 'data');
@@ -94,48 +96,41 @@ async function loadArchive() {
   return { index, ransomware };
 }
 
-function page(d, title, sub) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light dark"><title>${esc(title)} · Threat Recap</title><link rel="icon" href="icon.svg">
-<style>
-:root{--bg:#f7f7f5;--fg:#1a1a19;--muted:#6b6a66;--link:#1f63b8;--card:#fff;--line:#e4e3de;color-scheme:light}
-@media (prefers-color-scheme:dark){:root{--bg:#121211;--fg:#ecebe6;--muted:#a09f98;--link:#7fb0f0;--card:#1c1c1a;--line:#2e2e2b;color-scheme:dark}}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:24px 16px}
-main{max-width:780px;margin:0 auto;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 24px 24px}
-h1{font-size:22px}h2{font-size:16px;margin-top:28px;border-bottom:1px solid var(--line);padding-bottom:6px}
-a{color:var(--link)}li{margin:8px 0}.m{color:var(--muted);font-size:13px}.x{font-size:14px}
-</style></head><body><main>
-<p><a href="./">← Back to Threat Recap</a> · <a href="digest.html">This week</a> · <a href="monthly.html">Monthly recap</a></p>
-<h1>${esc(title)}</h1><p class="m">${sub} · generated ${new Date().toUTCString()}</p>
-${toHtml(d, './')}
-</main></body></html>`;
-}
+// The digest as a page of the site (the email uses toHtml() directly).
+const digestBody = (d, title, sub) => `<h1>${esc(title)}</h1><p class="m">${sub} · generated ${new Date().toUTCString()}</p>
+${toHtml(d, './')}`;
+const digestPage = (file, title, body) => page({ up: '', siteUrl: process.env.SITE_URL || '', pathName: file, title, desc: `${title}: top cybersecurity stories, zero-days, breaches, newly exploited CVEs and ransomware activity.`, cls: 'digest', body: `<nav class="subtabs"><a href="digest.html"${file === 'digest.html' ? ' aria-current="page"' : ''}>This week</a><a href="monthly.html"${file === 'monthly.html' ? ' aria-current="page"' : ''}>Monthly recap</a></nav>
+${body}` });
 
 export async function writeDigestPage(input) {
+  setLayout({ review: (await archiveYears(ROOT, Date.now()))[0] || 0 });
   const archive = await loadArchive();
   const w = buildDigest({ ...input, archive }, { kind: 'weekly' });
-  await fs.writeFile(path.join(ROOT, 'public', 'digest.html'), page(w, 'This week in security', `${fmtDate(w.since)} – ${fmtDate(w.until)}`));
-  await fs.writeFile(path.join(ROOT, 'public', 'monthly.html'), await monthlyPage(input, archive));
+  await fs.writeFile(path.join(ROOT, 'public', 'digest.html'), digestPage('digest.html', 'This week in security', digestBody(w, 'This week in security', `${fmtDate(w.since)} – ${fmtDate(w.until)}`)));
+  await fs.writeFile(path.join(ROOT, 'public', 'monthly.html'), await monthly(input, archive));
 }
 
 // Full stories are only kept for 30 days, so last month's recap can only be built in the
 // first day or so of a month (when the email goes out). It is saved to cache/ then and
 // reused for the rest of the month; before the first save, the page shows this month so far.
-async function monthlyPage(input, archive, now = Date.now()) {
+async function monthly(input, archive, now = Date.now()) {
   const m = lastMonth(now);
   const snap = path.join(ROOT, 'cache', `monthly-${m.key}.html`);
+  const wrap = body => digestPage('monthly.html', (body.match(/<h1>([^<]*)/) || [])[1] || 'Monthly recap', body);
+  // The first build of the month has the most complete data. Recaps saved before December 2026 are whole
+  // pages in the old design, so only their text is used.
   const saved = await fs.readFile(snap, 'utf8').catch(() => null);
-  if (saved) return saved;                       // the first build of the month has the most complete data
+  if (saved) return wrap(saved.slice(Math.max(0, saved.indexOf('<h1>'))).replace(/<\/main>[\s\S]*$/, ''));
   if (now - 30 * DAY <= m.since + DAY) {
     const d = buildDigest({ ...input, archive }, { kind: 'monthly', now });
-    const html = page(d, `${monthName(d.since)} in security`, 'Monthly recap');
+    const body = digestBody(d, `${monthName(d.since)} in security`, 'Monthly recap');
     await fs.mkdir(path.dirname(snap), { recursive: true });
-    await fs.writeFile(snap, html);
-    return html;
+    await fs.writeFile(snap, body);
+    return wrap(body);
   }
   const start = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), 1);
   const d = buildDigest({ ...input, archive }, { kind: 'monthly', now, range: { since: start, until: now, key: new Date(now).toISOString().slice(0, 7) } });
-  return page(d, `${monthName(start)} so far`, `Month to date; the full recap for ${monthName(start)} appears here on the 1st`);
+  return wrap(digestBody(d, `${monthName(start)} so far`, `Month to date; the full recap for ${monthName(start)} appears here on the 1st`));
 }
 
 async function send(kind) {

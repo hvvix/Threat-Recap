@@ -5,6 +5,7 @@
 //   public/sitemap.xml, public/robots.txt
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ACTOR_INFO, ACTORS, slug } from './actors.js';
 import { TIMELINES } from './actor-timelines.js';
 import { VENDORS, TAG_LABELS } from './taxonomy.js';
@@ -13,7 +14,7 @@ import { TACTICS } from './attack.js';
 import { collectTimelines, writeTimelines } from './timelines.js';
 import { archiveYears, writeYear } from './year.js';
 import { writeCompare } from './compare.js';
-import { existsSync } from 'node:fs';
+import { page, setLayout } from './layout.js';
 
 const DAY = 864e5;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -22,22 +23,6 @@ const day = t => new Date(t).toISOString().slice(0, 10);
 const regionNames = (() => { try { return new Intl.DisplayNames(['en'], { type: 'region' }); } catch { return null; } })();
 const country = c => { try { return c ? regionNames?.of(c) || c : ''; } catch { return c; } };
 
-let reviewYear = 0;   // newest year with a year-in-review page, for the menu
-let pubDir = '';
-function page({ title, desc, body, depth = 1, siteUrl = '', pathName = '', up = '../'.repeat(depth), type = 'website', image = '', scripts = [] }) {
-  const og = image && existsSync(path.join(pubDir, image)) ? image : 'og.png';
-  const canonical = siteUrl ? `${siteUrl.replace(/\/$/, '')}/${pathName}` : '';
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light dark"><title>${esc(title)} · Threat Recap</title><meta name="description" content="${esc(desc)}">
-${canonical ? `<link rel="canonical" href="${esc(canonical)}"><meta property="og:url" content="${esc(canonical)}"><meta property="og:image" content="${esc(siteUrl.replace(/\/$/, ''))}/${og}">` : ''}
-<meta property="og:title" content="${esc(title)} · Threat Recap"><meta property="og:description" content="${esc(desc)}"><meta property="og:type" content="${type}"><meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="${up}icon.svg" type="image/svg+xml"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap"><link rel="stylesheet" href="${up}style.css">
-<script>try{var t=localStorage.getItem('cih.theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>${scripts.map(f => `<script type="module" src="${up}${f}"></script>`).join('')}</head>
-<body><a class="skip" href="#main">Skip to content</a><header class="top"><div class="wrap top-row"><a class="brand" href="${up}"><img src="${up}icon.svg" alt=""><span>Threat Recap</span></a>
-<nav class="crumbs"><a href="${up}">News</a> · <a href="${up}actors/">Actors</a> · <a href="${up}vendors/">Vendors</a> · <a href="${up}groups/">Ransomware</a> · <a href="${up}cve/">CVEs</a> · <a href="${up}products/">Products</a> · <a href="${up}countries/">Countries</a> · <a href="${up}timelines/">Timelines</a>${reviewYear ? ` · <a href="${up}${reviewYear}/">${reviewYear} review</a>` : ''} · <a href="${up}compare/">Compare</a> · <a href="${up}affected/">Am I affected?</a></nav></div></header>
-<main class="wrap" id="main">${body}</main>
-<footer><div class="wrap">Threat Recap — free cybersecurity news. Tags and actor names are keyword-based and can be wrong. Updated ${fmt(Date.now())}.</div></footer></body></html>`;
-}
 const storyLi = s => `<li><a href="${esc(s.u)}" rel="noopener">${esc(s.t)}</a> <span class="muted">— ${esc(s.s)}${s.r.length ? ` +${s.r.length} sources` : ''}, ${day(s.d)}</span></li>`;
 const barsHtml = (entries, label = x => x, href = null) => { const max = Math.max(1, ...entries.map(e => e[1])); return `<div class="bars">${entries.map(([k, n]) => { const l = esc(label(k)), to = href?.(k), v = n.toLocaleString('en-US'); return `<div class="bar-row"><div class="lbl" title="${l}">${to ? `<a href="${esc(to)}">${l}</a>` : l}</div><div class="bar-track" title="${l}: ${v}"><div class="bar" style="width:${(n / max) * 88}%"></div><span class="bar-val">${v}</span></div></div>`; }).join('')}</div>`; };
 // Upright bars for time series. Up to a year of months gets a label and value on every bar, longer series only at the ends.
@@ -198,7 +183,7 @@ const storyItem = s => ({ title: s.t, link: s.u, date: s.d, guid: s.id, desc: `$
 // The home page as plain HTML: the daily brief, the latest headlines and newly exploited CVEs.
 // Written into public/index.html at build time so crawlers see the news without running app.js.
 const clipText = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n).replace(/\s+\S*$/, '') + '…' : s; };
-function homeSnapshot(main, kevList, now) {
+function homeSnapshot(main, kevList, now, reviewYear) {
   const since = now - DAY;
   const last24 = main.filter(s => s.d > since);
   const byCover = list => list.slice().sort((a, b) => b.r.length - a.r.length);
@@ -255,8 +240,8 @@ export async function writeSite({ root, stories, kevList, info, epss = {}, poc =
   const urls = [''], lastmod = { '': now };
   const addUrl = (u, t) => { urls.push(u); if (t) lastmod[u] = t; };
   const write = async (rel, content) => { const f = path.join(pub, rel); await fs.mkdir(path.dirname(f), { recursive: true }); await fs.writeFile(f, content); };
-  pubDir = pub;
-  const years = await archiveYears(root, now); reviewYear = years[0] || 0;
+  const years = await archiveYears(root, now), reviewYear = years[0] || 0;
+  setLayout({ review: reviewYear, pub });
   const archive = await loadArchive(root), history = archive.filter(x => x.d > now - 365 * DAY);
   const cut30 = now - 30 * DAY;
   // Pages that must outlive the 30-day window (ransomware groups, developing stories) are remembered here,
@@ -681,6 +666,9 @@ ${ctryRows.map(r => `<tr><td><a href="${r.sl}.html"><strong>${esc(r.name)}</stro
   addUrl('affected/', now);
   try { await fs.writeFile(storeFile, JSON.stringify(store)); } catch (e) { console.warn('site-pages store not saved:', e.message); }
 
+  // ---- API page (text in api-page.html) ----
+  await write('api.html', page({ siteUrl, up: '', pathName: 'api.html', title: 'Data API & RSS feeds', desc: 'Free JSON data files and RSS feeds from Threat Recap: cybersecurity news, CVEs, CISA KEV, EPSS, public exploits, IOCs, ransomware claims.', cls: 'api', body: await fs.readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), 'api-page.html'), 'utf8') }));
+
   // ---- lookup lists for the app (settings, command palette) ----
   const groupList = ransomware ? Object.entries((ransomware.all30 || []).reduce((m, v) => ((m[v.g] = (m[v.g] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1]).slice(0, 80) : [];
   await write('data/meta.json', JSON.stringify({
@@ -689,7 +677,7 @@ ${ctryRows.map(r => `<tr><td><a href="${r.sl}.html"><strong>${esc(r.name)}</stro
     groups: groupList.map(([n, c]) => ({ n: groupSlugs[groupKey(n)] ? store.groups[groupKey(n)]?.g || n : n, sl: groupSlugs[groupKey(n)] || slug(n), c })),
     malware: [...new Set(stories.flatMap(s => s.mw || []))],
     categories: CATEGORIES.map(([c, l]) => ({ c, l })),
-    products: PRODUCTS.map(([n, k]) => ({ n, k })),
+    products: PRODUCTS.map(([n, k]) => ({ n, k, ...(prodRows.some(r => r.name === n) ? { sl: slug(n) } : {}) })),
     review: reviewYear || undefined,
     timelines: topics.map(t => ({ n: t.name, id: t.id })),
   }));
@@ -703,7 +691,7 @@ ${ctryRows.map(r => `<tr><td><a href="${r.sl}.html"><strong>${esc(r.name)}</stro
     const html = await fs.readFile(idx, 'utf8');
     await fs.writeFile(idx, html.replace(/(<meta property="og:image" content=")[^"]*(")/, `$1${base}og.png$2`).replace(/(<meta property="og:url" content=")[^"]*(")/, `$1${base}$2`).replace(/(<link rel="canonical" href=")[^"]*(")/, `$1${base}$2`)
       // Real headlines in the HTML for search engines and no-JS readers; app.js replaces #view when it starts.
-      .replace(/<!--prerender-->[\s\S]*?<!--\/prerender-->/, () => `<!--prerender-->${homeSnapshot(main, kevList, now)}<!--/prerender-->`)
+      .replace(/<!--prerender-->[\s\S]*?<!--\/prerender-->/, () => `<!--prerender-->${homeSnapshot(main, kevList, now, reviewYear)}<!--/prerender-->`)
       // Structured data needs absolute addresses.
       .replace(/"url":"\.\/"/, () => `"url":${JSON.stringify(base)}`).replace(/"target":"\.\/\?q=/, () => `"target":${JSON.stringify(base + '?q=').slice(0, -1)}`));
 

@@ -1,21 +1,4 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-AYpx0mu0/YS5eoruzBo/TI051j78IKniHMedhPHb7b4=' https://gc.zgo.at; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data:; connect-src 'self' https://*.goatcounter.com; frame-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https://buttondown.com; upgrade-insecure-requests"><meta name="referrer" content="strict-origin-when-cross-origin">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
-<title>Data API &amp; RSS feeds · Threat Recap</title>
-<meta name="description" content="Free JSON data files and RSS feeds from Threat Recap: cybersecurity news, CVEs, CISA KEV, EPSS, public exploits, IOCs, ransomware claims.">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap"><link rel="stylesheet" href="style.css">
-<script>try{var t=localStorage.getItem('cih.theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
-<style>code { font: 13px var(--mono); background: var(--surface-2); padding: 1px 5px; border-radius: 4px; } pre { background: var(--surface-2); padding: 12px; border-radius: 8px; overflow-x: auto; font: 13px/1.5 var(--mono); }</style>
-</head>
-<body>
-<a class="skip" href="#main">Skip to content</a>
-<header class="top"><div class="wrap top-row"><a class="brand" href="./"><img src="icon.svg" alt=""><span>Threat Recap</span></a><nav class="crumbs"><a href="./">News</a> · <a href="actors/">Threat actors</a> · <a href="vendors/">Vendors</a> · <a href="groups/">Ransomware groups</a></nav></div></header>
-<main class="wrap" id="main">
-<h1 style="font-size:26px">Data API &amp; RSS feeds</h1>
+<h1>Data API &amp; RSS feeds</h1>
 <p>Everything on this site is built from plain static files that anyone can use for free: no key, no sign-up, CORS enabled. They're rebuilt about every 30 minutes, so checking more often than that just returns the same data. A check every 30 minutes is plenty. The <code>generated</code> timestamp in each file tells you when it last changed.</p>
 
 <div class="panel" id="widget"><h2>Embed on your site</h2><p class="desc">A small box with the latest actively exploited vulnerabilities (CISA KEV), for your website, intranet or team wiki. Free, no sign-up; it updates itself and sends nothing about your readers anywhere.</p>
@@ -63,7 +46,3 @@
 <pre>const { kev } = await (await fetch('data/cves.json')).json();
 console.log(kev.filter(k =&gt; k.v === 'Fortinet'));</pre>
 <p class="desc">Upstream data belongs to its publishers: CISA (KEV), NIST NVD, MITRE CVE, FIRST (EPSS), nomi-sec/PoC-in-GitHub, ransomware.live, Have I Been Pwned, GitHub Advisory Database and each news source. Headlines link to the original articles.</p></div>
-</main>
-<footer><div class="wrap">Threat Recap — free cybersecurity news.</div></footer>
-</body>
-</html>

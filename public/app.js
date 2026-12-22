@@ -28,30 +28,32 @@ const ATTACK_TACTIC = { T1566: 'Initial access', T1190: 'Initial access', T1195:
   T1110: 'Credential access', T1003: 'Credential access', T1555: 'Credential access', T1539: 'Credential access', T1621: 'Credential access', T1111: 'Credential access',
   T1021: 'Lateral movement', T1210: 'Lateral movement', T1219: 'Command and control', T1071: 'Command and control', T1090: 'Command and control',
   T1567: 'Exfiltration', T1486: 'Impact', T1485: 'Impact', T1498: 'Impact', T1657: 'Impact' };
+// Section names, icons and the menu are shared with the profile pages (nav.js).
+const { LABELS, NAV_GROUPS, icon, exploreItems } = window.TRNav;
 const TABS = [
-  { id: 'latest', label: 'Latest', list: s => !s.b && !s.so },
-  { id: 'mystack', label: 'My stack', list: s => !s.so && isMine(s) },
-  { id: 'developing', label: 'Developing' },
-  { id: 'zeroday', label: 'Zero-days', list: s => !s.so && s.tg.includes('zeroday') },
-  { id: 'cves', label: 'CVEs' },
-  { id: 'breach', label: 'Breaches', list: s => !s.so && s.tg.includes('breach') && !s.b },
-  { id: 'apt', label: 'APT', list: s => !s.so && s.tg.includes('apt') },
-  { id: 'ransomware', label: 'Ransomware' },
-  { id: 'malware', label: 'Malware', list: s => !s.so && s.tg.includes('malware') && !s.b },
-  { id: 'supply', label: 'Supply chain' },
-  { id: 'pulse', label: 'Internet pulse' },
-  { id: 'research', label: 'Research', list: s => s.c === 'research' },
-  { id: 'landmarks', label: 'Top of the decade' },
-  { id: 'plugins', label: 'Tenable plugins' },
-  { id: 'iocs', label: 'IOCs', list: s => s.io > 0 },
-  { id: 'advisory', label: 'Advisories', list: s => s.c === 'advisory' },
-  { id: 'topics', label: 'Topics' },
-  { id: 'categories', label: 'Categories' },
-  { id: 'trends', label: 'Trends' },
-  { id: 'archive', label: 'Archive' },
-  { id: 'patch', label: 'Patch Tuesday' },
-  { id: 'saved', label: 'Saved' },
-  { id: 'sources', label: 'Sources' },
+  { id: 'latest', label: LABELS.latest, list: s => !s.b && !s.so },
+  { id: 'mystack', label: LABELS.mystack, list: s => !s.so && isMine(s) },
+  { id: 'developing', label: LABELS.developing },
+  { id: 'zeroday', label: LABELS.zeroday, list: s => !s.so && s.tg.includes('zeroday') },
+  { id: 'cves', label: LABELS.cves },
+  { id: 'breach', label: LABELS.breach, list: s => !s.so && s.tg.includes('breach') && !s.b },
+  { id: 'apt', label: LABELS.apt, list: s => !s.so && s.tg.includes('apt') },
+  { id: 'ransomware', label: LABELS.ransomware },
+  { id: 'malware', label: LABELS.malware, list: s => !s.so && s.tg.includes('malware') && !s.b },
+  { id: 'supply', label: LABELS.supply },
+  { id: 'pulse', label: LABELS.pulse },
+  { id: 'research', label: LABELS.research, list: s => s.c === 'research' },
+  { id: 'landmarks', label: LABELS.landmarks },
+  { id: 'plugins', label: LABELS.plugins },
+  { id: 'iocs', label: LABELS.iocs, list: s => s.io > 0 },
+  { id: 'advisory', label: LABELS.advisory, list: s => s.c === 'advisory' },
+  { id: 'topics', label: LABELS.topics },
+  { id: 'categories', label: LABELS.categories },
+  { id: 'trends', label: LABELS.trends },
+  { id: 'archive', label: LABELS.archive },
+  { id: 'patch', label: LABELS.patch },
+  { id: 'saved', label: LABELS.saved },
+  { id: 'sources', label: LABELS.sources },
 ];
 const TAB = Object.fromEntries(TABS.map(t => [t.id, t]));
 // Country names in the interface language; created on first use (the language is known only after start-up).
@@ -497,47 +499,7 @@ function filterStories(pred, { ignoreRange = false } = {}) {
 
 // ---------- views ----------
 // ---------- icons (inline SVG, stroke = currentColor) ----------
-const ICON_PATHS = {
-  latest: '<path d="M4 5h12v14H6a2 2 0 0 1-2-2z"/><path d="M16 8h4v9a2 2 0 0 1-2 2h-2"/><path d="M7 9h6M7 13h6M7 17h3"/>',
-  mystack: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
-  saved: '<path d="M6 3h12v18l-6-4-6 4z"/>', bookmark: '<path d="M6 3h12v18l-6-4-6 4z"/>',
-  zeroday: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
-  breach: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
-  ransomware: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
-  apt: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/>',
-  malware: '<rect x="7" y="7" width="10" height="13" rx="5"/><path d="M12 7V4M9 4l1.5 3M15 4l-1.5 3M3 11h4M17 11h4M3 17h4M17 17h4"/>',
-  supply: '<path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="m3 7 9 4 9-4M12 11v10"/>',
-  cves: '<path d="M12 2 4 5v6c0 5 3.5 9.5 8 11 4.5-1.5 8-6 8-11V5z"/><path d="M12 8v5M12 16v.5"/>',
-  landmarks: '<path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4"/>',
-  plugins: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6.4-6.4"/>',
-  iocs: '<path d="M9 3 7 21M17 3l-2 18M4 8h17M3 16h17"/>',
-  research: '<path d="M9 3h6M10 3v6L4 19a2 2 0 0 0 1.7 3h12.6A2 2 0 0 0 20 19l-6-10V3"/><path d="M7 15h10"/>',
-  advisory: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21h4"/>',
-  trends: '<path d="m3 17 6-6 4 4 8-8"/><path d="M14 7h7v7"/>',
-  topics: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
-  categories: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
-  archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/>',
-  patch: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
-  sources: '<path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1.5"/>',
-  users: '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 3.5a4 4 0 0 1 0 8M22 21a7 7 0 0 0-5-6.7"/>',
-  building: '<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h1M14 7h1M9 11h1M14 11h1M9 15h1M14 15h1M10 21v-3h4v3"/>',
-  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
-  code: '<path d="m8 6-6 6 6 6M16 6l6 6-6 6"/>',
-  developing: '<path d="M12 22c4 0 7-2.7 7-7 0-4-3-6-4-9-1 2-2 3-3.5 3.5C11 7 10 5 10 2 6 5 5 9 5 13c0 5 3 9 7 9z"/>',
-  eyeoff: '<path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.1A10 10 0 0 1 12 5c5 0 9 4.5 10 7-.4 1-1.2 2.3-2.4 3.6M6.1 6.1C4.2 7.4 2.8 9.3 2 12c1 2.5 5 7 10 7 1.7 0 3.3-.5 4.7-1.3"/>',
-  flame: '<path d="M12 22c4 0 7-2.7 7-7 0-4-3-6-4-9-1 2-2 3-3.5 3.5C11 7 10 5 10 2 6 5 5 9 5 13c0 5 3 9 7 9z"/>',
-  bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>', list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
-  pulse: '<path d="M2 12h4l3-8 4 16 3-8h6"/>',
-  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
-};
-const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ICON_PATHS.list}</svg>`;
 
-const NAV_GROUPS = [
-  ['Your feed', ['latest', 'mystack', 'saved']],
-  ['Threats', ['developing', 'zeroday', 'breach', 'ransomware', 'apt', 'malware', 'supply', 'pulse']],
-  ['Intelligence', ['cves', 'landmarks', 'plugins', 'iocs', 'research', 'advisory', 'topics', 'categories', 'trends']],
-  ['Tools', ['archive', 'patch', 'sources']],
-];
 const TAB_INFO = {
   latest: 'Every story from 96 sources, newest first.',
   mystack: 'News about the vendors and keywords you follow.',
@@ -580,18 +542,10 @@ function renderTabs() {
     return `<span class="count${['zeroday', 'breach'].includes(id) ? ' hot' : ''}" title="${n} in the last 24 hours">${n}</span>`;
   };
   $('#tabs').innerHTML = NAV_GROUPS.map(([g, ids]) => `<h4>${g}</h4>${ids.map(id => `<button class="nav-item" role="tab" data-tab="${id}" aria-selected="${state.tab === id}">${icon(id)}<span>${TAB[id].label}</span>${badge(id)}</button>`).join('')}`).join('') +
-    `<h4>Explore</h4>
-     <a class="nav-item" href="actors/">${icon('users')}<span>Threat actors</span></a>
-     <a class="nav-item" href="vendors/">${icon('building')}<span>Vendors</span></a>
-     <a class="nav-item" href="groups/">${icon('ransomware')}<span>Ransomware groups</span></a>
-     <a class="nav-item" href="affected/">${icon('cves')}<span>Am I affected?</span></a>
-     <a class="nav-item" href="timelines/">${icon('history')}<span>Attack timelines</span></a>
-     <a class="nav-item" href="compare/">${icon('categories')}<span>Compare</span></a>
-     ${D.meta?.review ? `<a class="nav-item" href="${D.meta.review}/">${icon('landmarks')}<span>${D.meta.review} in review</span></a>` : ''}
-     <a class="nav-item" href="digest.html">${icon('mail')}<span>Weekly digest</span></a>
-     <a class="nav-item" href="api.html">${icon('code')}<span>API &amp; RSS</span></a>
+    `<h4>Explore</h4>${exploreItems(D.meta?.review).map(x => `<a class="nav-item" href="${x.href}">${icon(x.icon)}<span>${x.label}</span></a>`).join('')}
      <div class="side-foot">Counts show the last 24 hours. Press <kbd>Ctrl</kbd> <kbd>K</kbd> to jump anywhere.</div>`;
-  $('#tabs-m').innerHTML = TABS.map(t => `<button class="tab" role="tab" data-tab="${t.id}" aria-selected="${state.tab === t.id}">${icon(t.id)}${t.label}${badge(t.id)}</button>`).join('');
+  $('#tabs-m').innerHTML = TABS.map(t => `<button class="tab" role="tab" data-tab="${t.id}" aria-selected="${state.tab === t.id}">${icon(t.id)}${t.label}${badge(t.id)}</button>`).join('') +
+    exploreItems(D.meta?.review).map(x => `<a class="tab" href="${x.href}">${x.label}</a>`).join('');
 }
 function pageHead(t) {
   if (t === 'latest' && !state.q) return '';
@@ -2414,6 +2368,10 @@ function suggest(q) {
 // Theme buttons live in the header and in Settings (which is created later), so one shared listener.
 document.addEventListener('click', e => { const b = e.target.closest('[data-theme-set]'); if (b) applyTheme(b.dataset.themeSet); });
 applyTheme(document.documentElement.dataset.theme || 'system');
+// A theme chosen in another tab, or on a page the Back button returns to, applies here too.
+const syncTheme = () => { let t = 'system'; try { t = localStorage.getItem('cih.theme') || t; } catch {} if (t !== (document.documentElement.dataset.theme || 'system')) applyTheme(t); };
+addEventListener('storage', e => { if (e.key === 'cih.theme') syncTheme(); });
+addEventListener('pageshow', e => { if (e.persisted) syncTheme(); });
 let resizeT; addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(renderRail, 200); });
 $('#about-sources').addEventListener('click', e => { e.preventDefault(); setTab('sources'); });
 
@@ -2569,77 +2527,14 @@ if (/iPhone|iPad|iPod/.test(navigator.userAgent) && !installed() && !store.get('
   $('#install-tip-close').addEventListener('click', () => { $('#install-tip').hidden = true; store.set('installTipDone', true); });
 }
 
-// ---------- breaking-news ticker ----------
-// A TV-style bar along the bottom: the topic everyone is writing about right now (found by build.js,
-// e.g. "Microsoft IIS", which goes first), new CISA KEV entries, new public exploits and big breaches (data/ticker.json).
-// It pauses on hover, on keyboard focus and with its pause button; with reduced motion it shows one
-// headline at a time instead of scrolling. ✕ hides it until the lead story changes.
-const BK_KIND = { exploit: 'Exploited', kev: 'CISA KEV', poc: 'Exploit code', breach: 'Breach', patch: 'Patch', ransom: 'Ransomware', news: 'News' };
-const BK = { items: [], i: 0, timer: 0, paused: store.get('tickerPaused', false), still: matchMedia('(prefers-reduced-motion: reduce)') };
+// ---------- breaking-news ticker (drawn by ticker-bar.js, shared with the profile pages) ----------
 async function initTicker(fresh = false) {
   let T = null;
   if (!(D.config.hide || []).includes('ticker')) { try { T = await getJSON('ticker.json', fresh); } catch {} }
-  const items = (T?.items || []).filter(i => i.t && BK_KIND[i.k]);
-  const lead = T?.topics?.[0]?.name || '';
-  const sig = `${lead}|${items[0]?.sid || items[0]?.cve || items[0]?.t || ''}`;
-  let bar = $('#breaking');
-  if (!items.length || store.get('tickerHidden', '') === sig) { if (bar) bar.hidden = true; document.body.classList.remove('has-breaking'); return; }
-  if (!bar) {
-    bar = document.createElement('div');
-    bar.id = 'breaking'; bar.className = 'breaking'; bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'Breaking security news');
-    bar.innerHTML = `<div class="bk-flag"><span class="bk-dot" aria-hidden="true"></span><span class="bk-word">Breaking news</span></div>
-      <div class="bk-track"><ul class="bk-list"></ul></div>
-      <div class="bk-ctl"><button class="bk-btn" data-bk="prev" aria-label="Previous headline" title="Previous headline">‹</button><button class="bk-btn" data-bk="next" aria-label="Next headline" title="Next headline">›</button><button class="bk-btn" data-bk="pause" aria-pressed="false"></button><button class="bk-btn" data-bk="close" aria-label="Hide the breaking news bar" title="Hide until there is new breaking news">✕</button></div>`;
-    document.body.append(bar);
-    bar.addEventListener('click', e => {
-      const b = e.target.closest('[data-bk]'); if (!b) return;
-      const a = b.dataset.bk;
-      if (a === 'pause') { BK.paused = !BK.paused; store.set('tickerPaused', BK.paused); bkState(); }
-      else if (a === 'close') { store.set('tickerHidden', bar.dataset.sig); bar.hidden = true; document.body.classList.remove('has-breaking'); clearInterval(BK.timer); toast('Breaking news bar hidden until the next big story'); }
-      else { BK.i = (BK.i + (a === 'next' ? 1 : -1) + BK.items.length) % BK.items.length; bkShow(); }
-    });
-    BK.still.addEventListener?.('change', () => bkRender());
-  }
-  bar.dataset.sig = sig;
-  BK.items = items; BK.i = 0;
-  bar.hidden = false; document.body.classList.add('has-breaking');
-  bkRender();
-}
-function bkItem(i, copy) {
-  const story = i.sid && byId.get(i.sid);
-  const href = story ? storyLink(i.sid) : i.cve ? `${location.pathname}#${i.cve}` : i.u || '#';
-  const data = story ? ` data-story="${esc(i.sid)}"` : i.cve ? ` data-cve="${esc(i.cve)}"` : '';
-  const ago = i.d ? ` <span class="bk-ago">${fmtAgo(i.d)}</span>` : '';
-  return `<li><a href="${url(href)}"${data}${story || i.cve ? '' : ' target="_blank" rel="noopener"'}${copy ? ' tabindex="-1"' : ''}><span class="bk-k bk-${i.k}">${BK_KIND[i.k]}</span><span class="bk-t">${esc(i.t)}</span>${ago}</a></li>`;
-}
-function bkRender() {
-  const bar = $('#breaking'); if (!bar || bar.hidden) return;
-  const list = $('.bk-list', bar), still = BK.still.matches;
-  bar.classList.toggle('still', still);
-  clearInterval(BK.timer);
-  if (still) bkShow();
-  else {
-    // Two copies side by side make a seamless loop; the copy is hidden from screen readers and Tab.
-    list.innerHTML = BK.items.map(i => bkItem(i)).join('') + `<li class="bk-sep" aria-hidden="true"></li>`;
-    list.insertAdjacentHTML('beforeend', `<li class="bk-copy" aria-hidden="true"><ul>${BK.items.map(i => bkItem(i, true)).join('')}<li class="bk-sep"></li></ul></li>`);
-    requestAnimationFrame(() => { const w = list.scrollWidth / 2; list.style.setProperty('--bk-dur', `${Math.max(30, Math.round(w / 70))}s`); });
-  }
-  bkState();
-}
-function bkShow() {
-  const list = $('#breaking .bk-list'); if (!list) return;
-  list.innerHTML = bkItem(BK.items[BK.i]);
-  list.setAttribute('aria-label', `${BK.i + 1} of ${BK.items.length}`);
-}
-function bkState() {
-  const bar = $('#breaking'); if (!bar) return;
-  bar.classList.toggle('paused', BK.paused);
-  const p = $('[data-bk="pause"]', bar);
-  p.setAttribute('aria-pressed', BK.paused); p.textContent = BK.paused ? '▶' : '❚❚';
-  p.setAttribute('aria-label', BK.paused ? 'Play the ticker' : 'Pause the ticker'); p.title = p.getAttribute('aria-label');
-  clearInterval(BK.timer);
-  // One-at-a-time mode moves on every 7 seconds unless paused, hovered or focused.
-  if (BK.still.matches && !BK.paused) BK.timer = setInterval(() => { if (bar.matches(':hover, :focus-within') || document.hidden) return; BK.i = (BK.i + 1) % BK.items.length; bkShow(); }, 7000);
+  window.TRTicker.show(T, { toast, link: i => {
+    if (i.sid && byId.get(i.sid)) return { href: storyLink(i.sid), attrs: ` data-story="${esc(i.sid)}"` };
+    return i.cve ? { href: `${location.pathname}#${i.cve}`, attrs: ` data-cve="${esc(i.cve)}"` } : null;
+  } });
 }
 
 // ---------- auto refresh ----------
@@ -2693,6 +2588,9 @@ function updateStatus() {
   D.rest.then(() => { if (!document.activeElement?.matches('input') && !$('#drawer-root').innerHTML) render(); updateStatus(); });
   const m = location.hash.match(/^#(CVE-\d{4}-\d+)$/i); if (m) openCve(m[1]);
   if (params.get('story')) openStory(params.get('story'));
+  // Top-bar buttons on the profile pages open their panel here.
+  const want = { settings: openSettings, palette: openPalette, help: showHelp, lang: () => $('#lang-btn')?.click() }[params.get('open')];
+  if (want) { const u = new URL(location.href); u.searchParams.delete('open'); history.replaceState(null, '', u); D.rest.then(want); }
   // "Follow this CVE" on the CVE pages: opens the CVE here, where alerts are set up.
   const fo = (params.get('follow') || '').toUpperCase();
   if (/^CVE-\d{4}-\d{4,7}$/.test(fo)) { history.replaceState(null, '', location.pathname); await D.rest; openCve(fo); $('#follow-row')?.classList.add('hint'); $('#follow-row button')?.focus(); }
