@@ -64,7 +64,10 @@ const params = new URLSearchParams(location.search);
 const state = {
   tab: TAB[params.get('tab')] ? params.get('tab') : 'latest',
   q: params.get('q') || '',
-  range: store.get('range', 30),
+  // Latest opens on the last 24 hours at every start. Searches and the other sections use 30 days, so rarer
+  // things are found. A time range the reader picks applies everywhere until the site is opened again.
+  picked: 0,
+  get range() { return this.picked || (this.tab === 'latest' && !this.q.trim() ? 1 : 30); },
   sort: 'new',
   hideRead: store.get('hideRead', false),
   shown: PAGE,
@@ -2429,7 +2432,7 @@ document.addEventListener('click', e => {
   if (d.q) { e.preventDefault(); if (d.close !== undefined) closeDrawer(); if (d.tabGo) state.tab = d.tabGo; else if (!TAB[state.tab].list || state.tab === 'supply') state.tab = 'latest'; setQuery(d.q.replace(/&quot;/g, '"'), { switchTab: false }); window.scrollTo({ top: 0 }); return; }
   if (d.tabGo) return setTab(d.tabGo, d.sub);
   if (d.tag) { const map = { zeroday: 'zeroday', breach: 'breach', apt: 'apt', ransomware: 'ransomware', malware: 'malware', supply: 'supply', vuln: 'cves' }; if (map[d.tag]) { if (d.tag === 'vuln') state.sub.cves = 'stories'; setTab(map[d.tag]); } else setQuery(`tag:${d.tag}`); return; }
-  if (d.range) { state.range = +d.range; store.set('range', state.range); state.shown = PAGE; return render(); }
+  if (d.range) { state.picked = +d.range; state.shown = PAGE; return render(); }
   if (d.density) { settings.density = d.density; saveSettings(); state.shown = PAGE; return render(); }
   if (el.id === 'clear-search') { setQuery(''); return; }
   if (d.sort) { state.sort = d.sort; state.shown = PAGE; return render(); }
