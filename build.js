@@ -589,6 +589,9 @@ async function syncFlags(codes) {
   });
 }
 
+// ransomware.live often answers 429 (too many requests). The last good copy is kept in cache/, because the
+// backup source has only 500 claims without countries or sectors, which made groups and comparisons wrong.
+const RW_LAST = path.join(CACHE, 'ransomware-last.json'), RW_KEEP = 7 * DAY;
 async function fetchRansomware(stories = []) {
   let victims, source, totals = null, yearList = null;
   try {
@@ -617,11 +620,19 @@ async function fetchRansomware(stories = []) {
     victims = all.map(v => ({ t: v.post_title, g: v.group_name, d: Date.parse(v.discovered), p: Date.parse(v.published) || null, c: v.country || '', a: v.activity || '', w: v.website || '', x: (v.description || '').replace(/\s+/g, ' ').slice(0, 220) }))
       .filter(v => v.d > cutoff);
     source = 'ransomware.live';
+    await writeJSON(RW_LAST, { at: Date.now(), totals, victims });
   } catch (e) {
-    log('ransomware.live failed, trying RansomLook:', e.message);
-    const all = await fetchJSON('https://www.ransomlook.io/api/recent/500');
-    victims = all.map(v => ({ t: v.post_title, g: v.group_name, d: Date.parse(v.discovered.replace(' ', 'T') + 'Z'), p: null, c: '', a: '', w: '' }));
-    source = 'RansomLook';
+    const last = await readJSON(RW_LAST, null), age = last ? Date.now() - last.at : Infinity;
+    const good = last?.victims?.length && age < RW_KEEP;
+    log(`ransomware.live failed (${e.message}), ${good ? `using the copy from ${Math.round(age / 6e4)} minutes ago` : 'trying RansomLook'}`);
+    const recentLook = async () => (await fetchJSON('https://www.ransomlook.io/api/recent/500')).map(v => ({ t: v.post_title, g: v.group_name, d: Date.parse(v.discovered.replace(' ', 'T') + 'Z'), p: null, c: '', a: '', w: '' }));
+    if (good) {
+      ({ victims, totals } = last); source = 'ransomware.live';
+      const year = new Date().getUTCFullYear();
+      yearList = (await readJSON(path.join(CACHE, 'archive', `ransomware-${year}.json`), [])).filter(v => v.d >= Date.UTC(year, 0, 1));
+      // During a longer outage, claims made since the copy come from RansomLook.
+      if (age > 3 * 36e5) { try { victims = [...victims, ...(await recentLook()).filter(v => v.d > last.at)]; } catch (e2) { log('RansomLook failed:', e2.message); } }
+    } else { victims = await recentLook(); source = 'RansomLook'; }
   }
   victims.sort((a, b) => b.d - a.d);
   const count = (key, since) => {
