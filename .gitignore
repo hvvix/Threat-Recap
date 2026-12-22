@@ -15,3 +15,10 @@ public/icons/
 public/flags/
 public/stories/
 .wrangler/
+public/cve/
+public/products/
+public/countries/
+public/timelines/
+public/compare/
+public/affected/
+public/20[0-9][0-9]/

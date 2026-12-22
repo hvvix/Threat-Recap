@@ -89,6 +89,12 @@ public/index.html + app.js read those files; no server code or database.
 
 `cache/` keeps 30 days of history, CVE scores, PoC lookups, IOCs and AI notes between runs (GitHub Actions stores it with `actions/cache`).
 
+## Yearly reports, timelines and the version checker
+
+- `/2026/` and `/2026/ransomware.html` are rebuilt on every update from `cache/archive`. A new year starts automatically in February; earlier years stay online as final versions. For a share picture add `public/og-<year>.png` and `public/og-<year>-ransomware.png` (1200×630); without them the standard one is used.
+- `/timelines/` pages come from the list `STORIES` in `timelines.js`. Add an entry (name, headline pattern, start date, short introduction) for a new big story. Coined names such as "NemesIIS" that many outlets use are picked up automatically, without an introduction.
+- `/affected/` uses the version ranges in the official CVE records. After the first deploy it takes a few updates until all records are read; until then unread CVEs are shown as "check by hand".
+
 ## Push alerts (optional)
 
 Visitors can get zero-day, newly-exploited-CVE and "my stack" alerts on their phone or computer even when the site is closed (Settings → Notifications → "Also when the app is closed"). iPhones need the site installed to the home screen first.
@@ -103,6 +109,8 @@ Setup:
 4. `npx.cmd wrangler deploy`, then store the token: `npx.cmd wrangler secret put ADMIN_TOKEN` (feed it from a file with `<` so no line break is added).
 5. In GitHub → Settings → Secrets and variables → Actions: variables `PUSH_API` (the Worker URL) and `VAPID_PUBLIC_KEY`; secrets `VAPID_PRIVATE_KEY` and `PUSH_ADMIN_TOKEN`.
 6. Test: Actions → update-news → Run workflow → tick "Also send a test push to every subscriber".
+
+After changing `push/worker.js`, deploy it again (`npx.cmd wrangler deploy` in `push/`) before or together with the site. Alerts for single CVEs ("Follow this CVE") need the version of the Worker that returns `cves` in its reply; until it is deployed, the site tells people that these alerts are not available yet.
 
 If you get your own domain, add it to `ALLOWED_ORIGINS` in `push/wrangler.toml` and redeploy the Worker.
 

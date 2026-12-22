@@ -1,5 +1,6 @@
 // Static pages & feeds generated on every build:
 //   public/actors/…, public/vendors/…, public/groups/…  profile pages (good for search engines)
+//   public/timelines/…, public/<year>/…, public/compare/…, public/affected/  attack timelines, yearly reports, comparisons, version checker
 //   public/feeds/*.xml                                   RSS feeds people can subscribe to
 //   public/sitemap.xml, public/robots.txt
 import fs from 'node:fs/promises';
@@ -9,6 +10,10 @@ import { TIMELINES } from './actor-timelines.js';
 import { VENDORS, TAG_LABELS } from './taxonomy.js';
 import { CATEGORIES, PRODUCTS } from './topics.js';
 import { TACTICS } from './attack.js';
+import { collectTimelines, writeTimelines } from './timelines.js';
+import { archiveYears, writeYear } from './year.js';
+import { writeCompare } from './compare.js';
+import { existsSync } from 'node:fs';
 
 const DAY = 864e5;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -17,21 +22,32 @@ const day = t => new Date(t).toISOString().slice(0, 10);
 const regionNames = (() => { try { return new Intl.DisplayNames(['en'], { type: 'region' }); } catch { return null; } })();
 const country = c => { try { return c ? regionNames?.of(c) || c : ''; } catch { return c; } };
 
-function page({ title, desc, body, depth = 1, siteUrl = '', pathName = '', up = '../'.repeat(depth) }) {
+let reviewYear = 0;   // newest year with a year-in-review page, for the menu
+let pubDir = '';
+function page({ title, desc, body, depth = 1, siteUrl = '', pathName = '', up = '../'.repeat(depth), type = 'website', image = '', scripts = [] }) {
+  const og = image && existsSync(path.join(pubDir, image)) ? image : 'og.png';
   const canonical = siteUrl ? `${siteUrl.replace(/\/$/, '')}/${pathName}` : '';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark"><title>${esc(title)} · Threat Recap</title><meta name="description" content="${esc(desc)}">
-${canonical ? `<link rel="canonical" href="${esc(canonical)}"><meta property="og:url" content="${esc(canonical)}"><meta property="og:image" content="${esc(siteUrl.replace(/\/$/, ''))}/og.png">` : ''}
-<meta property="og:title" content="${esc(title)} · Threat Recap"><meta property="og:description" content="${esc(desc)}"><meta property="og:type" content="website"><meta name="twitter:card" content="summary_large_image">
+${canonical ? `<link rel="canonical" href="${esc(canonical)}"><meta property="og:url" content="${esc(canonical)}"><meta property="og:image" content="${esc(siteUrl.replace(/\/$/, ''))}/${og}">` : ''}
+<meta property="og:title" content="${esc(title)} · Threat Recap"><meta property="og:description" content="${esc(desc)}"><meta property="og:type" content="${type}"><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="${up}icon.svg" type="image/svg+xml"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap"><link rel="stylesheet" href="${up}style.css">
-<script>try{var t=localStorage.getItem('cih.theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script></head>
+<script>try{var t=localStorage.getItem('cih.theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>${scripts.map(f => `<script type="module" src="${up}${f}"></script>`).join('')}</head>
 <body><a class="skip" href="#main">Skip to content</a><header class="top"><div class="wrap top-row"><a class="brand" href="${up}"><img src="${up}icon.svg" alt=""><span>Threat Recap</span></a>
-<nav class="crumbs"><a href="${up}">News</a> · <a href="${up}actors/">Threat actors</a> · <a href="${up}vendors/">Vendors</a> · <a href="${up}groups/">Ransomware groups</a> · <a href="${up}cve/">CVEs</a> · <a href="${up}products/">Products</a> · <a href="${up}countries/">Countries</a></nav></div></header>
+<nav class="crumbs"><a href="${up}">News</a> · <a href="${up}actors/">Actors</a> · <a href="${up}vendors/">Vendors</a> · <a href="${up}groups/">Ransomware</a> · <a href="${up}cve/">CVEs</a> · <a href="${up}products/">Products</a> · <a href="${up}countries/">Countries</a> · <a href="${up}timelines/">Timelines</a>${reviewYear ? ` · <a href="${up}${reviewYear}/">${reviewYear} review</a>` : ''} · <a href="${up}compare/">Compare</a> · <a href="${up}affected/">Am I affected?</a></nav></div></header>
 <main class="wrap" id="main">${body}</main>
 <footer><div class="wrap">Threat Recap — free cybersecurity news. Tags and actor names are keyword-based and can be wrong. Updated ${fmt(Date.now())}.</div></footer></body></html>`;
 }
 const storyLi = s => `<li><a href="${esc(s.u)}" rel="noopener">${esc(s.t)}</a> <span class="muted">— ${esc(s.s)}${s.r.length ? ` +${s.r.length} sources` : ''}, ${day(s.d)}</span></li>`;
-const barsHtml = (entries, label = x => x) => { const max = Math.max(1, ...entries.map(e => e[1])); return `<div class="bars">${entries.map(([k, n]) => `<div class="bar-row"><div class="lbl" title="${esc(label(k))}">${esc(label(k))}</div><div class="bar-track" title="${esc(label(k))}: ${n}"><div class="bar" style="width:${(n / max) * 88}%"></div><span class="bar-val">${n}</span></div></div>`).join('')}</div>`; };
+const barsHtml = (entries, label = x => x, href = null) => { const max = Math.max(1, ...entries.map(e => e[1])); return `<div class="bars">${entries.map(([k, n]) => { const l = esc(label(k)), to = href?.(k), v = n.toLocaleString('en-US'); return `<div class="bar-row"><div class="lbl" title="${l}">${to ? `<a href="${esc(to)}">${l}</a>` : l}</div><div class="bar-track" title="${l}: ${v}"><div class="bar" style="width:${(n / max) * 88}%"></div><span class="bar-val">${v}</span></div></div>`; }).join('')}</div>`; };
+// Upright bars for time series. Up to a year of months gets a label and value on every bar, longer series only at the ends.
+const colsHtml = (bins, unit) => {
+  const max = Math.max(1, ...bins.map(b => b[1])), few = bins.length <= 12, v = n => n.toLocaleString('en-US');
+  return `<div class="cols${few ? ' few' : ''}" role="img" aria-label="${esc(`${unit}: ${few ? bins.map(([k, n]) => `${k} ${v(n)}`).join(', ') : `${v(bins.reduce((a, b) => a + b[1], 0))} from ${bins[0][0]} to ${bins.at(-1)[0]}, at most ${v(max)}`}`)}">${few ? '' : `<span class="ymax">${v(max)}</span>`}${bins.map(([k, n]) => `<div class="col" title="${esc(k)}: ${v(n)} ${esc(unit)}">${few ? `<b style="bottom:${(n / max) * 100}%"><span>${v(n)}</span><span class="sm">${n >= 1000 ? `${(n / 1000).toFixed(1)}k` : n}</span></b>` : ''}<i style="height:${(n / max) * 100}%${n ? '' : ';min-height:0'}"></i></div>`).join('')}</div>
+<div class="cols-axis${few ? ' few' : ''}">${(few ? bins : [bins[0], bins.at(-1)]).map(([k]) => `<span>${esc(few ? k : k.replace(/^Week of /, ''))}</span>`).join('')}</div>`;
+};
+// A chart people can save or share (public/share.js draws the picture from data-chart).
+const figure = ({ id, kind, title, note, rows, html, src }) => `<figure id="${id}" class="panel share-fig" data-chart="${esc(JSON.stringify({ title, note, kind, rows, src }))}"><h2>${esc(title)}</h2>${note ? `<p class="desc">${esc(note)}</p>` : ''}${html}<figcaption class="desc">Source: ${esc(src)}</figcaption></figure>`;
 function weekly(stories, now) {
   const weeks = []; for (let w = 4; w >= 0; w--) { const end = now - w * 7 * DAY, start = end - 7 * DAY; weeks.push([`Week of ${day(start).slice(5)}`, stories.filter(s => s.d > start && s.d <= end).length]); }
   return weeks;
@@ -144,23 +160,25 @@ export const groupKey = g => {
 };
 // Page name for a group: the spelling with spaces and capitals wins ("Inc Ransom" over "incransom"),
 // and an all-lowercase name is capitalized ("everest" -> "Everest").
+const SPELLING = Object.fromEntries('DragonForce LockBit5 LockBit3 LockBit MedusaLocker NightSpire SafePay RansomHouse RansomHub BlackCat BianLian'.split(' ').map(n => [n.toLowerCase(), n]));
 export const groupDisplay = names => {
   const score = n => (/[\s-]/.test(n) ? 2 : 0) + (/[A-Z]/.test(n) ? 1 : 0) - (/\sransomware$/i.test(n) ? 4 : 0);
   const best = [...names].sort((a, b) => score(b) - score(a) || a.length - b.length)[0] || '';
+  if (SPELLING[best.toLowerCase()]) return SPELLING[best.toLowerCase()];
   return best === best.toLowerCase() ? best.replace(/(^|[\s-])([a-z])/g, (m, p, c) => p + c.toUpperCase()) : best;
 };
 const redirectPage = (to, abs) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Moved</title><meta name="robots" content="noindex">${abs ? `<link rel="canonical" href="${esc(abs)}">` : ''}<meta http-equiv="refresh" content="0; url=${esc(to)}"></head><body><p>This page moved to <a href="${esc(to)}">${esc(to)}</a>.</p></body></html>`;
 const clip155 = s => s.length > 155 ? s.slice(0, 154).replace(/\s+\S*$/, '') + '…' : s;
 
-// Past 12 months of news from the archive (cache/archive, written by archive.js and backfill.js),
-// so profile pages keep useful history once a name drops out of the 30-day window.
-async function loadHistory(root, now) {
-  const dir = path.join(root, 'cache', 'archive'), since = now - 365 * DAY, keep = new Set(monthsBack(now, 13));
-  const seen = new Map();
+// All news in the archive (cache/archive, written by archive.js and backfill.js), newest first. The past 12
+// months give profile pages useful history once a name drops out of the 30-day window; timelines and the
+// yearly reports read further back.
+async function loadArchive(root) {
+  const dir = path.join(root, 'cache', 'archive'), seen = new Map();
   let files = []; try { files = await fs.readdir(dir); } catch { return []; }
   for (const f of files) {
-    const m = f.match(/^(?:live-)?news-(\d{4}-\d{2})\.json$/); if (!m || !keep.has(m[1])) continue;
-    for (const x of await readJSON(path.join(dir, f), [])) if (x?.u && x.d > since) seen.set(urlKey(x.u), { t: x.t, u: x.u, s: x.s, d: x.d, x: x.x || '', ac: x.ac || [], ve: x.ve || [], cv: [...new Set([...(x.cv || []), ...(`${x.t} ${x.x || ''}`.match(/\bCVE-\d{4}-\d{4,7}\b/gi) || []).map(c => c.toUpperCase())])] });
+    if (!/^(?:live-)?news-\d{4}-\d{2}\.json$/.test(f)) continue;
+    for (const x of await readJSON(path.join(dir, f), [])) if (x?.u) seen.set(urlKey(x.u), { t: x.t, u: x.u, s: x.s, d: x.d, x: x.x || '', tg: x.tg || [], ac: x.ac || [], ve: x.ve || [], cv: [...new Set([...(x.cv || []), ...(`${x.t} ${x.x || ''}`.match(/\bCVE-\d{4}-\d{4,7}\b/gi) || []).map(c => c.toUpperCase())])] });
   }
   // Actors added automatically (from MITRE ATT&CK and MISP) are newer than most archived items,
   // so look for them again in the archived headline and summary.
@@ -203,7 +221,7 @@ function homeSnapshot(main, kevList, now) {
 <h2>Daily brief</h2><ul class="rel">${brief}</ul>
 <h2>Latest headlines</h2><ul class="rel">${news}</ul>
 ${kev ? `<h2>Newly exploited vulnerabilities (CISA KEV, last 7 days)</h2><ul class="rel">${kev}</ul>` : ''}
-<p class="muted">More: <a href="actors/">threat actors</a> · <a href="vendors/">vendors</a> · <a href="groups/">ransomware groups</a> · <a href="stories/">developing stories</a> · <a href="digest.html">this week's digest</a> · <a href="api.html">RSS &amp; data API</a></p>`;
+<p class="muted">More: <a href="actors/">threat actors</a> · <a href="vendors/">vendors</a> · <a href="groups/">ransomware groups</a> · <a href="stories/">developing stories</a> · <a href="timelines/">attack timelines</a>${reviewYear ? ` · <a href="${reviewYear}/">${reviewYear} in review</a> · <a href="${reviewYear}/ransomware.html">${reviewYear} ransomware report</a>` : ''} · <a href="compare/">compare groups and products</a> · <a href="affected/">am I affected?</a> · <a href="digest.html">this week's digest</a> · <a href="api.html">RSS &amp; data API</a></p>`;
 }
 
 // "Patch first" for one vendor: its CVEs ranked by real-world risk, with the reasons shown.
@@ -231,22 +249,25 @@ ${rows.map((x, i) => `<tr><td class="num"><b>${i + 1}</b></td><td class="nowrap"
 </tbody></table></div></div>`;
 }
 
-export async function writeSite({ root, stories, kevList, info, epss = {}, poc = {}, det = {}, fix = {}, cveAll = {}, ransomware, incidents = [], attack = null, profiles = {}, iocs = {}, siteUrl = '' }) {
+export async function writeSite({ root, stories, kevList, info, epss = {}, poc = {}, det = {}, fix = {}, cveAll = {}, ransomware, incidents = [], attack = null, profiles = {}, iocs = {}, hibpAll = [], siteUrl = '' }) {
   const pub = path.join(root, 'public'); const now = Date.now();
   const base = siteUrl ? siteUrl.replace(/\/$/, '') + '/' : '';
   const urls = [''], lastmod = { '': now };
   const addUrl = (u, t) => { urls.push(u); if (t) lastmod[u] = t; };
   const write = async (rel, content) => { const f = path.join(pub, rel); await fs.mkdir(path.dirname(f), { recursive: true }); await fs.writeFile(f, content); };
-  const history = await loadHistory(root, now);
+  pubDir = pub;
+  const years = await archiveYears(root, now); reviewYear = years[0] || 0;
+  const archive = await loadArchive(root), history = archive.filter(x => x.d > now - 365 * DAY);
   const cut30 = now - 30 * DAY;
   // Pages that must outlive the 30-day window (ransomware groups, developing stories) are remembered here,
   // so an address that was once published keeps working instead of turning into a 404.
   const storeFile = path.join(root, 'cache', 'site-pages.json');
   const store = await readJSON(storeFile, {}); store.groups ||= {}; store.stories ||= {};
   const actorNames = new Set(ACTOR_INFO.map(a => a.name)), vendorNames = new Set(VENDORS.map(([n]) => n));
-  for (const dir of ['actors', 'vendors', 'groups', 'feeds', 'stories', 'cve', 'products', 'countries']) await fs.rm(path.join(pub, dir), { recursive: true, force: true });
+  for (const dir of ['actors', 'vendors', 'groups', 'feeds', 'stories', 'cve', 'products', 'countries', 'timelines', 'compare', 'affected', ...years.map(String)]) await fs.rm(path.join(pub, dir), { recursive: true, force: true });
   const main = stories.filter(s => !s.b && !s.so);
   const groupSlugs = {};   // groupKey -> page slug, filled in the ransomware section
+  const cmpGroups = [], cmpProducts = [], cmpMonths = monthsBack(now);   // for the comparison pages
 
   // ---- feeds ----
   const feeds = [
@@ -434,7 +455,7 @@ ${vendorRows.map(v => `<tr><td><a href="${slug(v.name)}.html"><strong>${esc(v.na
 ${isActive ? '' : `<div class="note">No new claims from ${esc(g)} in the last 30 days. Its last claim was on ${day(e.last)}; the figures below cover the past year.</div>`}
 <div class="panel"><h1 style="margin:0 0 4px;font-size:26px">${esc(g)}</h1>
 <p>${esc(g)} ${isActive ? 'is an active ransomware or extortion group' : 'is a ransomware or extortion group that has gone quiet'}. It claimed <strong>${vs30.length}</strong> ${vs30.length === 1 ? 'victim' : 'victims'} on its leak site in the last 30 days and <strong>${n12}</strong> in the past 12 months${ctry.length ? `, most often in ${topC.map(esc).join(', ')}` : ''}${sect.length ? `, and in sectors such as ${sect.slice(0, 3).map(([a]) => esc(a)).join(', ')}` : ''}.</p>
-<div class="chips"><a class="chip" href="https://www.ransomware.live/group/${encodeURIComponent(g)}" rel="noopener">ransomware.live profile</a>${actorPage ? `<a class="chip" href="${up}actors/${slug(actorPage.name)}.html">${esc(actorPage.name)} threat actor profile</a>` : ''}<a class="chip" href="https://www.google.com/search?q=${encodeURIComponent(`"${g}" ransomware analysis`)}" rel="noopener nofollow">Search analysis</a></div></div>
+<div class="chips"><a class="chip" href="https://www.ransomware.live/group/${encodeURIComponent(g)}" rel="noopener">ransomware.live profile</a>${actorPage ? `<a class="chip" href="${up}actors/${slug(actorPage.name)}.html">${esc(actorPage.name)} threat actor profile</a>` : ''}<a class="chip" href="https://www.google.com/search?q=${encodeURIComponent(`"${g}" ransomware analysis`)}" rel="noopener nofollow">Search analysis</a>${n12 >= 5 ? `<a class="chip" href="${up}compare/?kind=groups&amp;a=${encodeURIComponent(sl)}" rel="nofollow">Compare with another group</a>` : ''}</div></div>
 <div class="brief"><div class="tile"><div class="k">Claims · 30d</div><div class="v">${vs30.length}</div></div><div class="tile"><div class="k">Claims · 12 months</div><div class="v">${n12}</div></div><div class="tile"><div class="k">Countries</div><div class="v">${ctry.length}</div></div><div class="tile"><div class="k">Latest claim</div><div class="v" style="font-size:18px">${day(e.last)}</div></div></div>
 ${isActive ? `<div class="panel"><h2>Claims per day</h2><div class="cols"><span class="ymax">${max}</span>${days.map(([d, n]) => `<div class="col" title="${d}: ${n}"><i style="height:${(n / max) * 100}%"></i></div>`).join('')}</div><div class="cols-axis"><span>${days[0][0]}</span><span>${days.at(-1)[0]}</span></div></div>` : ''}
 <div class="panel"><h2>Claims per month</h2>${barsHtml(months, monthLabel)}</div>
@@ -443,6 +464,7 @@ ${recentNews.length ? `<div class="panel"><h2>In the news</h2><ul class="rel">${
 ${olderNews.length ? `<div class="panel"><h2>Earlier coverage</h2><ul class="rel">${olderNews.map(histLi).join('')}</ul></div>` : ''}
 <div class="panel"><h2>Latest claims</h2><div class="table-wrap"><table><thead><tr><th>Discovered</th><th>Victim (as claimed)</th><th>Country</th><th>Sector</th></tr></thead><tbody>${e.vs.slice(0, 60).map(v => `<tr><td class="nowrap">${day(v.d)}</td><td>${esc(v.t)}</td><td>${esc(country(v.c))}</td><td>${esc(v.a && v.a !== 'Not Found' ? v.a : '')}</td></tr>`).join('')}</tbody></table></div></div>
 ${otherActive(sl).length ? `<div class="panel"><h2>Other active groups</h2>${linkChips(otherActive(sl), x => `${rowSlug[x]}.html`)}</div>` : ''}` }));
+      if (n12 >= 5) cmpGroups.push({ id: sl, n: g, d30: vs30.length, n12, m: months.map(x => x[1]), last: day(e.last), cT: ctry.length, cN: ctry.reduce((x, y) => x + y[1], 0), c: ctry.slice(0, 6).map(([c, k]) => [country(c), k]), aN: sect.reduce((x, y) => x + y[1], 0), a: sect.slice(0, 6) });
       addUrl(`groups/${sl}.html`, e.last);
       // Old addresses and other spellings of this group point to its one page.
       for (const old of new Set([...(e.slugs || []), ...e.names.map(slug)])) if (old && old !== sl && old !== 'index')
@@ -505,7 +527,6 @@ ${others.length ? `<div class="panel"><h2>Other developing stories</h2><ul class
 ${endedStories.length ? `<h2>Earlier stories</h2><div class="cve-list">${endedStories.map(li).join('')}</div>` : ''}` }));
     addUrl('stories/', now);
   }
-  try { await fs.writeFile(storeFile, JSON.stringify(store)); } catch (e) { console.warn('site-pages store not saved:', e.message); }
 
   // ---- CVE, product and country pages ----
   // People search for a bare CVE ID, "<product> vulnerability" and "cyber attack <country>", so each of
@@ -543,7 +564,7 @@ ${endedStories.length ? `<h2>Earlier stories</h2><div class="cve-list">${endedSt
 <p><a href="./">← All tracked CVEs</a></p>
 <div class="panel"><h1 style="margin:0 0 4px;font-size:26px">${esc(id)}</h1><p class="desc">${esc(what)}${d.vp ? ` · ${esc(d.vp)}` : ''}</p>
 <p>${esc(d.x || 'No description published yet.')}</p>
-<div class="chips"><a class="chip" href="https://nvd.nist.gov/vuln/detail/${id}" rel="noopener">NVD</a><a class="chip" href="https://www.cve.org/CVERecord?id=${id}" rel="noopener">CVE.org</a>${d.k ? `<a class="chip" href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext=${id}" rel="noopener">CISA KEV</a>` : ''}${storyIds.has(`cve-${id.toLowerCase()}`) ? `<a class="chip" href="${up}stories/cve-${id.toLowerCase()}.html">Developing story</a>` : ''}${vend.map(v => `<a class="chip" href="${up}vendors/${slug(v)}.html">${esc(v)} security news</a>`).join('')}${searchLink(id, up)}</div></div>
+<div class="chips"><a class="chip" href="https://nvd.nist.gov/vuln/detail/${id}" rel="noopener">NVD</a><a class="chip" href="https://www.cve.org/CVERecord?id=${id}" rel="noopener">CVE.org</a>${d.k ? `<a class="chip" href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext=${id}" rel="noopener">CISA KEV</a>` : ''}${storyIds.has(`cve-${id.toLowerCase()}`) ? `<a class="chip" href="${up}stories/cve-${id.toLowerCase()}.html">Developing story</a>` : ''}${vend.map(v => `<a class="chip" href="${up}vendors/${slug(v)}.html">${esc(v)} security news</a>`).join('')}<a class="chip" href="${up}?follow=${id}" rel="nofollow">Follow this CVE</a>${d.k && d.vp ? `<a class="chip" href="${up}affected/?product=${encodeURIComponent(d.vp)}" rel="nofollow">Is my version affected?</a>` : ''}${searchLink(id, up)}</div></div>
 <div class="brief"><div class="tile"><div class="k">CVSS</div><div class="v">${d.s ?? '—'}${sev ? ` <span class="sev ${esc(sev)}">${esc(sev.toLowerCase())}</span>` : ''}</div></div><div class="tile"><div class="k">Exploited (CISA KEV)</div><div class="v" style="font-size:18px">${d.k ? `Yes, ${esc(d.k.d)}${d.k.rw ? ' · ransomware' : ''}` : 'Not listed'}</div></div><div class="tile"><div class="k">EPSS</div><div class="v">${ep ? `${(ep[0] * 100).toFixed(1)}%` : '—'}</div></div><div class="tile"><div class="k">Public exploits</div><div class="v">${pc?.n || 0}</div></div></div>
 ${d.k ? `<div class="note">CISA added ${esc(id)} to its Known Exploited Vulnerabilities catalog on ${esc(d.k.d)}${d.k.due ? `; US federal agencies had to fix it by ${esc(d.k.due)}` : ''}.${d.k.rw ? ' It is known to be used in ransomware campaigns.' : ''}</div>` : ''}
 ${fx?.p?.length || fx?.a?.length ? `<div class="panel"><h2>Fixed versions</h2><ul class="rel">${(fx.p || []).map(p => `<li><strong>${esc(p.p)}</strong>: ${p.f.map(esc).join(', ')}</li>`).join('')}${(fx.a || []).slice(0, 5).map(u => `<li><a href="${esc(u)}" rel="noopener nofollow">${esc(u.replace(/^https?:\/\//, '').slice(0, 90))}</a></li>`).join('')}</ul></div>` : ''}
@@ -575,6 +596,8 @@ ${older.length ? `<div class="panel"><h2>Earlier coverage</h2><ul class="rel">${
     const sl = slug(name), up = '../', year = [...list, ...earlier];
     const last = list[0]?.d ?? earlier[0]?.d;
     prodRows.push({ name, kind, sl, n: list.length, y: year.length, kev: kevP.length, last });
+    const perMonth = count(year.map(x => MONTH(x.d))), yearAgo = day(now - 365 * DAY);
+    cmpProducts.push({ id: sl, n: name, kind, s30: list.length, s12: year.length, m: cmpMonths.map(m => perMonth.find(x => x[0] === m)?.[1] || 0), kev: kevP.length, kevY: kevP.filter(k => k.d >= yearAgo).length, rw: kevP.filter(k => k.rw).length, k5: kevP.slice(0, 5).map(k => [k.id, k.n.replace(/ Vulnerability$/i, ''), k.d]) });
     const vend = vendorOf(name);
     const desc = clip155(`Latest ${name} vulnerabilities, CVEs and security news: ${kevP.length ? `${kevP.length} exploited CVEs (CISA KEV), ` : ''}${list.length} stories in 30 days, ${year.length} in the past year.${list[0] ? ` Latest: ${list[0].t}` : ''}`);
     const kevLi = k => `<li><a href="${cveLink(k.id, up)}"><strong>${esc(k.id)}</strong></a> — ${esc(k.n.replace(/ Vulnerability$/i, ''))} <span class="muted">(added ${esc(k.d)}${k.rw ? ', ransomware' : ''})</span></li>`;
@@ -582,7 +605,7 @@ ${older.length ? `<div class="panel"><h2>Earlier coverage</h2><ul class="rel">${
 <p><a href="./">← All products</a></p>
 <div class="panel"><h1 style="margin:0 0 4px;font-size:26px">${esc(name)} security</h1><p class="desc">${esc(kind)}</p>
 <p>Threat Recap found ${esc(name)} in <strong>${list.length}</strong> news ${list.length === 1 ? 'story' : 'stories'} in the last 30 days and <strong>${year.length}</strong> in the past 12 months${last ? `, most recently on ${day(last)}` : ''}.${kevP.length ? ` CISA lists <strong>${kevP.length}</strong> ${esc(name)} ${kevP.length === 1 ? 'vulnerability' : 'vulnerabilities'} as exploited in the wild${kevP[0] ? `, the latest added on ${esc(kevP[0].d)}` : ''}.` : ''}</p>
-<div class="chips">${vend.map(v => `<a class="chip" href="${up}vendors/${slug(v)}.html">${esc(v)} security news</a>`).join('')}${searchLink(name, up)}</div></div>
+<div class="chips">${vend.map(v => `<a class="chip" href="${up}vendors/${slug(v)}.html">${esc(v)} security news</a>`).join('')}${kevP.length ? `<a class="chip" href="${up}affected/?product=${encodeURIComponent(name)}" rel="nofollow">Is my version affected?</a>` : ''}<a class="chip" href="${up}compare/?kind=products&amp;a=${sl}" rel="nofollow">Compare with another product</a>${searchLink(name, up)}</div></div>
 ${list.length ? `<div class="panel"><h2>Latest news</h2><ul class="rel">${list.slice(0, 30).map(storyLi).join('')}</ul></div>` : ''}
 ${kevP.length ? `<div class="panel"><h2>Exploited vulnerabilities (CISA KEV)</h2><ul class="rel">${kevP.slice(0, 25).map(kevLi).join('')}</ul></div>` : ''}
 ${recentC.length ? `<div class="panel"><h2>Recent CVEs</h2><ul class="rel">${recentC.map(id => `<li><a href="${cveLink(id, up)}"><strong>${id}</strong></a>${info[id].s ? ` <span class="muted">CVSS ${info[id].s}</span>` : ''} — ${esc(clip155(String(info[id].x || '')))}</li>`).join('')}</ul></div>` : ''}
@@ -602,7 +625,7 @@ ${prodRows.map(r => `<tr><td><a href="${r.sl}.html"><strong>${esc(r.name)}</stro
   const COUNTRY_ALIASES = { US: ['United States', 'U\\.S\\.', 'US', 'American'], GB: ['United Kingdom', 'U\\.K\\.', 'UK', 'British', 'Britain'], KR: ['South Korea', 'Korean'], KP: ['North Korea', 'North Korean'], RU: ['Russia', 'Russian'], CN: ['China', 'Chinese'], IR: ['Iran', 'Iranian'], IL: ['Israel', 'Israeli'], UA: ['Ukraine', 'Ukrainian'], DE: ['Germany', 'German'], FR: ['France', 'French'], JP: ['Japan', 'Japanese'], IN: ['India', 'Indian'], AU: ['Australia', 'Australian'], CA: ['Canada', 'Canadian'], VN: ['Vietnam', 'Vietnamese'], TW: ['Taiwan', 'Taiwanese'], BR: ['Brazil', 'Brazilian'], IT: ['Italy', 'Italian'], ES: ['Spain', 'Spanish'] };
   const claims = ransomware ? (ransomware.year?.length ? ransomware.year : ransomware.all30 || []) : [];
   const byC = {}; for (const v of claims) if (v.c && /^[A-Z]{2}$/.test(v.c)) (byC[v.c] ||= []).push(v);
-  const ctryRows = [];
+  const ctryRows = [], countrySlugs = {};
   for (const [cc, vs] of Object.entries(byC)) {
     const name = country(cc); if (!name || name === cc) continue;
     const names = COUNTRY_ALIASES[cc] || [name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')];
@@ -615,6 +638,7 @@ ${prodRows.map(r => `<tr><td><a href="${r.sl}.html"><strong>${esc(r.name)}</stro
     const vs30 = vs.filter(v => v.d > cut30), sl = slug(name.normalize('NFD').replace(/[\u0300-\u036f]/g, '')), up = '../';
     const groups = count(vs.map(v => v.g)).slice(0, 10).map(([g, n]) => [store.groups[groupKey(g)]?.g || g, n, groupSlugs[groupKey(g)]]);
     const sect = count(vs.map(v => v.a).filter(a => a && a !== 'Not Found')).slice(0, 10);
+    countrySlugs[cc] = sl;
     ctryRows.push({ name, sl, n30: vs30.length, n: vs.length, news: list.length });
     const desc = clip155(`Cyber attacks in ${name}: ${vs30.length} ransomware victims claimed in the last 30 days, ${vs.length} in the past year${groups[0] ? `, most by ${groups[0][0]}` : ''}. Data breaches and hacking news.`);
     await write(`countries/${sl}.html`, page({ siteUrl, pathName: `countries/${sl}.html`, title: `Cyber attacks in ${name}: ransomware victims, data breaches & hacking news`, desc, body: `
@@ -640,6 +664,23 @@ ${ctryRows.map(r => `<tr><td><a href="${r.sl}.html"><strong>${esc(r.name)}</stro
     addUrl('countries/', now);
   }
 
+  // ---- attack timelines, yearly reports, comparisons, version checker ----
+  const kit = { page, esc, write, addUrl, siteUrl, cveLink, clip155, info, kevBy, colsHtml, barsHtml, country, groupKey, groupSlugs, countrySlugs, slug, figure,
+    groupName: (k, claims) => store.groups[k]?.g || groupDisplay([...new Set(claims.filter(v => groupKey(v.g) === k).map(v => v.g))]) };
+  const topics = collectTimelines({ news: archive, kevBy, poc, cveAll, groupNames: Object.values(store.groups).flatMap(e => e.names || [e.g]), now });
+  await writeTimelines({ topics, kit, now });
+  for (const year of years) await writeYear({ root, year, news: archive, kevList, cveAll, hibpAll, topics, kit, now });
+  await writeCompare({ groups: cmpGroups, products: cmpProducts, months: cmpMonths, store, kit, now });
+  await write('affected/index.html', page({ siteUrl, pathName: 'affected/', scripts: ['affected.js'], title: 'Am I affected? Check a product version against exploited CVEs', desc: `Type a product and version to see which of ${kevList.length.toLocaleString('en-US')} known exploited vulnerabilities (CISA KEV) affect it, and which version fixes them.`, body: `
+<h1>Am I affected?</h1><p class="lede">Type a product and its version. We compare it with all ${kevList.length.toLocaleString('en-US')} vulnerabilities on CISA’s exploited list and tell you which version fixes them.</p>
+<form id="aff" class="panel tool-form"><label class="field">Product<input id="aff-p" list="aff-names" autocomplete="off" placeholder="FortiOS" maxlength="80"></label><datalist id="aff-names"></datalist><label class="field">Version<input id="aff-v" autocomplete="off" placeholder="7.4.3" maxlength="40" spellcheck="false"></label><button type="submit" class="primary">Check</button><p id="aff-msg" class="form-msg" role="alert"></p></form>
+<div class="chips">${['FortiOS', 'PAN-OS', 'NetScaler', 'Ivanti Connect Secure', 'Exchange Server', 'vCenter Server', 'Confluence', 'Chrome'].map(n => `<button type="button" class="chip" data-try="${n}">${n}</button>`).join('')}</div>
+<div id="aff-out" aria-live="polite"><noscript><p>This check runs in your browser and needs JavaScript.</p></noscript></div>
+<div id="aff-saved" class="panel" hidden></div>
+<div class="panel"><h2>What this checks</h2><p>Version ranges come from the official CVE records, and from NVD where a record has none. Some records are incomplete or wrong, so treat a “no” as a good sign, not proof, and confirm with the vendor. It covers only vulnerabilities that CISA lists as exploited. What you type stays in your browser.</p><p><a href="../cve/">All tracked CVEs</a> · <a href="../products/">Products</a></p></div>` }));
+  addUrl('affected/', now);
+  try { await fs.writeFile(storeFile, JSON.stringify(store)); } catch (e) { console.warn('site-pages store not saved:', e.message); }
+
   // ---- lookup lists for the app (settings, command palette) ----
   const groupList = ransomware ? Object.entries((ransomware.all30 || []).reduce((m, v) => ((m[v.g] = (m[v.g] || 0) + 1), m), {})).sort((a, b) => b[1] - a[1]).slice(0, 80) : [];
   await write('data/meta.json', JSON.stringify({
@@ -649,6 +690,8 @@ ${ctryRows.map(r => `<tr><td><a href="${r.sl}.html"><strong>${esc(r.name)}</stro
     malware: [...new Set(stories.flatMap(s => s.mw || []))],
     categories: CATEGORIES.map(([c, l]) => ({ c, l })),
     products: PRODUCTS.map(([n, k]) => ({ n, k })),
+    review: reviewYear || undefined,
+    timelines: topics.map(t => ({ n: t.name, id: t.id })),
   }));
 
   // ---- SEO ----
@@ -669,7 +712,7 @@ ${ctryRows.map(r => `<tr><td><a href="${r.sl}.html"><strong>${esc(r.name)}</stro
     await write('404.html', page({ up: base, title: 'Page not found', desc: 'This page does not exist or has been removed.', body: `
 <div class="page-head"><div><h1>Page not found</h1><p>This page doesn't exist or has been removed. Developing stories and ransomware group pages are taken down once they go quiet.</p></div></div>
 <form action="${esc(base)}" method="get" role="search" style="margin:0 0 20px"><label class="sr" for="q404">Search Threat Recap</label><input id="q404" name="q" type="search" placeholder="Search news, CVEs, vendors, APT groups…" style="width:min(100%,520px);padding:10px 12px;font:inherit;border:1px solid var(--line-strong);border-radius:var(--radius);background:var(--bg);color:var(--text)"> <button type="submit" class="save">Search</button></form>
-<ul class="rel"><li><a href="${esc(base)}">Latest cybersecurity news</a></li><li><a href="${esc(base)}?tab=cves">Exploited CVEs</a></li><li><a href="${esc(base)}stories/">Developing stories</a></li><li><a href="${esc(base)}actors/">Threat actors</a></li><li><a href="${esc(base)}vendors/">Vendors</a></li><li><a href="${esc(base)}groups/">Ransomware groups</a></li></ul>` }).replace('<head>', '<head><meta name="robots" content="noindex">'));
+<ul class="rel"><li><a href="${esc(base)}">Latest cybersecurity news</a></li><li><a href="${esc(base)}?tab=cves">Exploited CVEs</a></li><li><a href="${esc(base)}stories/">Developing stories</a></li><li><a href="${esc(base)}actors/">Threat actors</a></li><li><a href="${esc(base)}vendors/">Vendors</a></li><li><a href="${esc(base)}groups/">Ransomware groups</a></li><li><a href="${esc(base)}timelines/">Attack timelines</a></li><li><a href="${esc(base)}affected/">Am I affected?</a></li></ul>` }).replace('<head>', '<head><meta name="robots" content="noindex">'));
   }
   return urls.length;
 }

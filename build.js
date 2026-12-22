@@ -19,6 +19,7 @@ import { extractIocs, fetchArticleText, fetchPocs, fetchHibp, buildWorld, aiSumm
 import { buildIncidents, breachSize } from './incidents.js';
 import { writeArchive } from './archive.js';
 import { LANDMARKS } from './landmarks.js';
+import { RANGE_V, buildAffected, rangesFrom, rangesFromNvd } from './affected.js';
 import { writeSite } from './site.js';
 import { catRegex, PRODUCTS } from './topics.js';
 import { buildRadar } from './radar.js';
@@ -436,7 +437,32 @@ async function lookupCveOrg(id) {
   const metrics = [...(cna.metrics || []), ...(j.containers?.adp || []).flatMap(a => a.metrics || [])];
   const desc = (cna.descriptions || []).find(d => d.lang?.startsWith('en'))?.value || '';
   const aff = cna.affected?.[0];
-  return { pub: Date.parse(j.cveMetadata?.datePublished) || undefined, sc: pickCvss(metrics), x: clip(desc, 320), vp: aff ? prodName(aff.vendor, aff.product) : '', t: cna.title || '', fx: fixFromCna(cna), fxck: Date.now() };
+  return { pub: Date.parse(j.cveMetadata?.datePublished) || undefined, sc: pickCvss(metrics), x: clip(desc, 320), vp: aff ? prodName(aff.vendor, aff.product) : '', t: cna.title || '', fx: fixFromCna(cna), fxck: Date.now(), rg: rangesFrom(j, prodName) };
+}
+
+// Affected version ranges for every KEV entry (the "Am I affected?" page), read a few hundred per run until all
+// are known. Records with no usable versions fall back to NVD's product list. Entries from the last 60 days are
+// read again every few days because vendors still correct them.
+async function updateRanges(kevList, cache, now) {
+  const due = k => { const c = cache[k.id]; return c?.rgv !== RANGE_V || (now - Date.parse(k.d) < 60 * DAY && now - (c.rgck || 0) > 3 * DAY); };
+  const list = kevList.filter(k => due(k) && now - (cache[k.id]?.rgtry || 0) > 6 * 36e5).slice(0, Number(process.env.RANGE_LOOKUPS || 400));
+  await pool(list, 8, async ({ id }) => {
+    const c = cache[id] ||= {};
+    try {
+      const rg = (await lookupCveOrg(id)).rg;
+      if (rg.length) { c.rg = rg; c.rgn = 0; } else if (!c.rg?.length) c.rgn = 1;
+      c.rgv = RANGE_V; c.rgck = now; delete c.rgtry;
+    } catch { c.rgtry = now; }
+  });
+  const nvd = kevList.filter(k => cache[k.id]?.rgn === 1).slice(0, NVD_KEY ? 100 : 10);
+  for (const [i, { id }] of nvd.entries()) {
+    if (i) await sleep(NVD_KEY ? 700 : 6500);
+    try {
+      const cve = (await fetchJSON(`https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${id}`, { headers: NVD_KEY ? { apiKey: NVD_KEY } : {} })).vulnerabilities?.[0]?.cve;
+      cache[id].rg = cve ? rangesFromNvd(cve, prodName) : []; cache[id].rgn = 2;
+    } catch (e) { log(`NVD versions failed for ${id}: ${e.message}`); break; }
+  }
+  if (list.length || nvd.length) log(`Version ranges: read ${list.length} CVE records and ${nvd.length} from NVD`);
 }
 
 // "Linux Linux" -> "Linux kernel", "WordPress WordPress Core" -> "WordPress Core", "Microsoft Windows" stays.
@@ -760,18 +786,20 @@ async function main() {
   // Curated landmarks plus every CVE CISA listed as exploited since last year (candidates for the automatic picks)
   const autoYears = [new Date().getUTCFullYear() - 1, new Date().getUTCFullYear()];
   const landmarkIds = [...LANDMARKS.flatMap(l => l.cves), ...kevList.filter(k => autoYears.some(y => k.d.startsWith(String(y)))).map(k => k.id)];
-  const wanted = [...new Set([...mentioned.keys(), ...kevRecent.map(k => k.id), ...landmarkIds])];
+  // CVEs that push subscribers follow (push.js writes the list: CVE IDs only) are watched even when nobody writes about them.
+  const followed = (await readJSON(path.join(CACHE, 'followed-cves.json'), [])).filter(id => /^CVE-\d{4}-\d{4,7}$/.test(id));
+  const wanted = [...new Set([...mentioned.keys(), ...kevRecent.map(k => k.id), ...landmarkIds, ...followed])];
   const stale = wanted.filter(id => !cveCache[id] || (!cveCache[id].sc && now - (cveCache[id].ck || 0) > DAY));
   const budget = Number(process.env.CVE_LOOKUPS || 250);
   log(`CVE lookups: ${Math.min(stale.length, budget)} of ${stale.length} missing scores`);
   await pool(stale.slice(0, budget), 6, async id => {
-    try { const r = await lookupCveOrg(id); cveCache[id] = { ...cveCache[id], ...r, ck: now }; }
+    try { const { rg, ...r } = await lookupCveOrg(id); cveCache[id] = { ...cveCache[id], ...r, ck: now }; }
     catch { cveCache[id] = { ...cveCache[id], ck: now }; }
   });
   const fixIds = [...new Set([...wanted, ...recent.filter(r => r.sc?.s >= 9).map(r => r.id)])];
   const needFix = fixIds.filter(id => !cveCache[id]?.fxck || (!cveCache[id].fx && now - cveCache[id].fxck > 3 * DAY) || staleFix(cveCache[id].fx)).slice(0, Number(process.env.FIX_LOOKUPS || 300));
   await pool(needFix, 8, async id => {
-    try { const r = await lookupCveOrg(id); cveCache[id] = { ...cveCache[id], ...(cveCache[id]?.sc ? { fx: r.fx, fxck: r.fxck, vp: cveCache[id].vp || r.vp, t: cveCache[id].t || r.t, x: cveCache[id].x || r.x, pub: cveCache[id].pub || r.pub } : r), ck: cveCache[id]?.ck || now }; }
+    try { const { rg, ...r } = await lookupCveOrg(id); cveCache[id] = { ...cveCache[id], ...(cveCache[id]?.sc ? { fx: r.fx, fxck: r.fxck, vp: cveCache[id].vp || r.vp, t: cveCache[id].t || r.t, x: cveCache[id].x || r.x, pub: cveCache[id].pub || r.pub } : r), ck: cveCache[id]?.ck || now }; }
     catch { cveCache[id] = { ...cveCache[id], fxck: now - 2 * DAY }; }
   });
   // Published dates for CVEs cached before the date was recorded, a few hundred per run.
@@ -782,6 +810,7 @@ async function main() {
   });
   if (needPubDate.length) log(`Published dates: looked up ${needPubDate.length}; ${wanted.filter(id => cveCache[id]?.pub).length} of ${wanted.length} known`);
   log(`Fix info: looked up ${needFix.length}; ${fixIds.filter(id => cveCache[id]?.fx).length} of ${fixIds.length} CVEs have fixed versions or advisories`);
+  await updateRanges(kevList, cveCache, now);
   await writeJSON(path.join(CACHE, 'cves.json'), cveCache);
   const pocCache = await readJSON(path.join(CACHE, 'pocs.json'), {});
   const pocIds = [...new Set([...wanted, ...recent.filter(r => r.sc?.s >= 7).map(r => r.id)])];
@@ -953,8 +982,9 @@ async function main() {
   await writeDigestPage({ stories: stories.filter(s => !s.so), kevList, info, epss, ransomware }); // after the archive: the monthly recap reads it
   let profiles = {};
   try { profiles = await loadProfiles({ root: ROOT, log, galaxy: galaxy || undefined }); } catch (e) { log('Actor profiles failed:', e.message); }
-  const pages = await writeSite({ root: ROOT, stories, kevList, info, epss, poc, det, fix, cveAll: cveCache, ransomware, incidents, attack, profiles, iocs: iocOut, siteUrl: process.env.SITE_URL || '' });
+  const pages = await writeSite({ root: ROOT, stories, kevList, info, epss, poc, det, fix, cveAll: cveCache, ransomware, incidents, attack, profiles, iocs: iocOut, hibpAll, siteUrl: process.env.SITE_URL || '' });
   log(`Static pages: ${pages}`);
+  try { const a = buildAffected({ kevList, cveAll: cveCache, info, fix }); await writeJSON(path.join(OUT, 'affected.json'), a); log(`Version checker: ${a.withRanges} of ${a.total} exploited CVEs have version ranges`); } catch (e) { log('Version checker failed:', e.message); }
   try { const n = await applyCsp(path.join(ROOT, 'public'), { pushApi: process.env.PUSH_API || '' }); log(`Security headers: CSP on ${n} changed pages`); } catch (e) { log('CSP failed:', e.message); }
   log(`Done in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 }

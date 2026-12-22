@@ -19,6 +19,10 @@ Threat Recap reads about 100 security news sites, research blogs and official ad
 - **Top of the decade**: the vulnerabilities that defined the last ten years, from EternalBlue and Log4Shell to this year's biggest.
 - **Ransomware tracker**: claims by group, country and sector, with a live world map. These are claims posted by criminal groups, not verified facts.
 - **How to detect it**: for each CVE, the free Nuclei scan templates, Sigma detection rules and Metasploit modules that cover it.
+- **Am I affected?**: type a product and version to see which known exploited CVEs affect it and which version fixes them. The check runs in the browser.
+- **Year in review, ransomware report and attack timelines**: the year's biggest stories day by day, with charts anyone can save and share.
+- **Compare**: two ransomware groups or two products side by side.
+- **Follow a CVE**: one alert when it is exploited or exploit code is published.
 - **Threat actors, vendors and ransomware groups**: a profile page for each. Actor pages list the attack techniques MITRE ATT&CK has documented for the group, and the APT section shows which techniques are rising in the news.
 - **Breaches, zero-days, malware, supply-chain attacks and IOCs**, each in its own section.
 - **Archive**: every story and CVE since January 1.

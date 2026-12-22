@@ -5,6 +5,7 @@
 //   stack    stories about the subscriber's own vendors
 //   breach   breaches of 1 million+ records
 //   exploit  public exploit code for a critical (CVSS 9+) or actively exploited CVE
+//   cve      a CVE the subscriber follows: exploitation reported, added to CISA KEV, or public exploit code
 //   country  ransomware claims and Hackmanac alerts naming a victim in the subscriber's country
 //   major    stories covered by 5+ outlets
 //   morning  one summary a day, 7-11 AM in the subscriber's time zone
@@ -69,6 +70,9 @@ const now = {
   stories: recent.map(s => s.id),
   pocs: Object.entries(cves.poc || {}).filter(([id, p]) => p.n && ((cves.info?.[id]?.s ?? 0) >= 9 || cves.kevIndex?.[id])).map(([id]) => id),
   major: live.filter(s => Date.now() - s.d < 2 * DAY && s.r.length + 1 >= 5).map(s => s.id),
+  // For followed CVEs: every CVE with public exploit code, and every one reported as exploited in the news.
+  allPocs: Object.entries(cves.poc || {}).filter(([, p]) => p.n || p.edb).map(([id]) => id),
+  attacked: [...new Set(live.filter(s => Date.now() - s.d < 3 * DAY && s.tg.includes('zeroday') && (s.cv || []).length <= 3 && /exploit|attack|in the wild|zero-?day|0-?day/i.test(s.t)).flatMap(s => s.cv))],
   claims: (rw.recent || []).filter(v => Date.now() - v.d < DAY).map(v => `${v.g}|${v.t}`),
 };
 const state = await readJSON(STATE, null);
@@ -138,6 +142,21 @@ function countryMsg(c) {
   return { title: `Attack${n > 1 ? 's' : ''} in ${countryName(c)}${n > 1 ? ` (${n})` : ''}`, body: `${first.what}${n > 1 ? `\n+${n - 1} more` : ''}${claims.length && !alerts.length ? '\nClaimed by the attackers; unverified' : ''}`, url: first.url, tag: `country-${c}-${Date.now()}` };
 }
 
+// A followed CVE: one message per CVE, with the most serious news first.
+const nowPocs = new Set(now.allPocs), nowAttacked = new Set(now.attacked);
+function followMsgs(ids) {
+  return ids.map(id => {
+    const i = cves.info?.[id] || {}, k = newKev.find(x => x.id === id), p = cves.poc?.[id];
+    const story = nowAttacked.has(id) && isNew('attacked', id) && !cves.kevIndex?.[id] ? live.filter(s => s.cv?.includes(id) && s.tg.includes('zeroday')).sort((a, b) => b.r.length - a.r.length)[0] : null;
+    // Exploit code that was already public when the CVE was followed is not news.
+    const poc = nowPocs.has(id) && isNew('allPocs', id) && (!p?.first || Date.now() - p.first < 14 * DAY);
+    if (!k && !story && !poc) return null;
+    const what = k ? 'is being exploited (added to CISA KEV)' : story ? 'is reported as exploited' : 'has public exploit code';
+    const lines = [cut(i.t || (k ? `${k.v} ${k.p}` : i.vp) || '', 100), story ? cut(`${story.s}: ${story.t}`, 110) : '', (k || story) && poc ? 'Public exploit code is available too.' : ''].filter(Boolean);
+    return { rank: k ? 0 : story ? 1 : 2, m: { title: `${id} ${what}`, body: lines.join('\n') || 'You follow this CVE.', url: `${SITE}?tab=cves#${id}`, tag: k ? `kev-${id}` : `follow-${id}-${story ? 'exploited' : 'poc'}` }, urgency: 'high', id };
+  }).filter(Boolean).sort((a, b) => a.rank - b.rank);
+}
+
 // Morning recap: once a day per subscriber, at the first update between 7 and 11 AM in their time zone
 // (updates run about every 30 minutes; morningSent keeps it to one a day). Same numbers as the site's Daily brief.
 const morningSent = { ...(state?.morning || {}) };
@@ -185,12 +204,15 @@ if (process.argv.includes('--test')) {
 const subs = state ? await subscribers() : [];
 let sent = 0, removed = 0, mornings = 0, latests = 0;
 for (const s of subs) {
-  const out = [];
-  for (const t of ['kev', 'zeroday', 'exploit', 'breach', 'major']) if (s.topics.includes(t) && shared[t]) out.push(shared[t]);
+  const mine = s.topics.includes('cve') && s.cves?.length ? followMsgs(s.cves) : [], told = new Set(mine.map(x => x.id));
+  const out = [...mine];
+  // The general KEV and exploit alerts are left out when they would only repeat a followed CVE.
+  const repeat = { kev: newKev.every(k => told.has(k.id)), exploit: newPocs.every(id => told.has(id)) };
+  for (const t of ['kev', 'zeroday', 'exploit', 'breach', 'major']) if (s.topics.includes(t) && shared[t] && !repeat[t]) out.push(shared[t]);
   if (s.topics.includes('stack') && s.vendors?.length) { const m = stackMsg(s.vendors); if (m) out.push({ m }); }
   if (s.topics.includes('country') && s.country) { const m = countryMsg(s.country); if (m) out.push({ m }); }
   let alive = true;
-  for (const { m, urgency } of out.slice(0, PER_RUN)) {
+  for (const { m, urgency } of out.slice(0, Math.max(PER_RUN, Math.min(mine.length, 10)))) {
     if (process.env.PUSH_DEBUG) log(`  -> ${s.id.slice(0, 8)}: ${m.title}`);          // titles only, for diagnosing
     if (!(await send(s, m, urgency))) { removed++; alive = false; break; }
     sent++;
@@ -212,6 +234,11 @@ for (const s of subs) {
 }
 // Only keep morning dates for current subscribers.
 const morning = Object.fromEntries(subs.filter(s => morningSent[s.id]).map(s => [s.id, morningSent[s.id]]));
+
+// The next build looks up followed CVEs even if they are not in the news (IDs only, nothing about who follows them).
+if (state) await fs.writeFile(path.join(ROOT, 'cache', 'followed-cves.json'), JSON.stringify([...new Set(subs.flatMap(s => s.cves || []))].sort()));
+// Reports of exploitation leave the 3-day window but must not count as new again later.
+now.attacked = [...new Set([...now.attacked, ...(state?.attacked || [])])].slice(0, 5000);
 
 // Remember what was seen (recent items only, so the file stays small).
 await fs.mkdir(path.dirname(STATE), { recursive: true });

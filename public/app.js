@@ -73,7 +73,7 @@ const state = {
 };
 const D = { news: null, cves: null, rw: null, supply: null, sources: null, breaches: null, meta: null, otd: [], iocs: null, world: null, config: {} };
 // Per-browser settings: vendors/keywords you run, notification choices, headline language.
-const settings = Object.assign({ stack: { vendors: [], keywords: [] }, notify: { on: false, zeroday: true, kev: true, stack: true, saved: true }, lang: '' }, store.get('settings', {}));
+const settings = Object.assign({ stack: { vendors: [], keywords: [] }, notify: { on: false, zeroday: true, kev: true, stack: true, saved: true }, follow: [], lang: '' }, store.get('settings', {}));
 const saveSettings = () => { store.set('settings', settings); syncSwState(); };
 // ---------- interface language ----------
 // The interface is written in English. Other languages come from public/i18n/<code>.json:
@@ -584,6 +584,10 @@ function renderTabs() {
      <a class="nav-item" href="actors/">${icon('users')}<span>Threat actors</span></a>
      <a class="nav-item" href="vendors/">${icon('building')}<span>Vendors</span></a>
      <a class="nav-item" href="groups/">${icon('ransomware')}<span>Ransomware groups</span></a>
+     <a class="nav-item" href="affected/">${icon('cves')}<span>Am I affected?</span></a>
+     <a class="nav-item" href="timelines/">${icon('history')}<span>Attack timelines</span></a>
+     <a class="nav-item" href="compare/">${icon('categories')}<span>Compare</span></a>
+     ${D.meta?.review ? `<a class="nav-item" href="${D.meta.review}/">${icon('landmarks')}<span>${D.meta.review} in review</span></a>` : ''}
      <a class="nav-item" href="digest.html">${icon('mail')}<span>Weekly digest</span></a>
      <a class="nav-item" href="api.html">${icon('code')}<span>API &amp; RSS</span></a>
      <div class="side-foot">Counts show the last 24 hours. Press <kbd>Ctrl</kbd> <kbd>K</kbd> to jump anywhere.</div>`;
@@ -1092,8 +1096,10 @@ function openCve(id) {
       ${k ? `<dt>Affects</dt><dd>${esc(k.v)} · ${esc(k.p)}</dd>` : i.vp ? `<dt>Affects</dt><dd>${esc(i.vp)}</dd>` : ''}
       ${r.cwe ? `<dt>Weakness</dt><dd><a href="https://cwe.mitre.org/data/definitions/${r.cwe.replace('CWE-', '')}.html" target="_blank" rel="noopener">${esc(r.cwe)}</a></dd>` : ''}
     </dl>
+    <div class="follow-row" id="follow-row">${followRow(id)}</div>
     ${cveTimeline(id, r.p || i.p, kd, p, related)}
     <div class="links">
+      ${kd ? `<a href="affected/?product=${encodeURIComponent(k ? (k.p.toLowerCase().startsWith(k.v.toLowerCase()) ? k.p : `${k.v} ${k.p}`) : i.vp || '')}">Is my version affected?</a>` : ''}
       <a href="https://nvd.nist.gov/vuln/detail/${id}" target="_blank" rel="noopener">NVD</a>
       <a href="https://www.cve.org/CVERecord?id=${id}" target="_blank" rel="noopener">CVE.org</a>
       ${kd ? `<a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext=${id}" target="_blank" rel="noopener">CISA KEV</a>` : ''}
@@ -1120,6 +1126,36 @@ function openCve(id) {
     <h3>In the news (${related.length})</h3>
     ${related.length ? `<ul class="rel">${related.map(s => `<li><a href="${url(s.u)}" target="_blank" rel="noopener">${esc(s.t)}</a> <span class="muted">— ${esc(s.s)}${s.r.length ? ` +${s.r.length}` : ''}, ${fmtAgo(s.d)}</span></li>`).join('')}</ul>` : '<p class="muted">No stories in the last 30 days.</p>'}
     <p><button class="linkish" data-q="cve:${id}" data-close>Search all stories for ${id} →</button></p>`);
+}
+// Follow one CVE: an alert when it is reported as exploited, added to CISA KEV, or gets public exploit code.
+// Sent as a push alert where the browser has push, otherwise shown while the site is open.
+const MAX_FOLLOW = 100;
+function followRow(id) {
+  const on = settings.follow.includes(id), done = D.cves.kevIndex?.[id] && D.cves.poc?.[id];
+  const how = settings.notify.on ? (settings.notify.push ? 'You get a push alert on this device.' : 'You get an alert while this site is open.') : 'Alerts are off in this browser. Turn them on in Settings.';
+  return `<button class="save" data-follow="${id}" aria-pressed="${on}">${on ? 'Following' : 'Follow this CVE'}</button><span class="muted">${on ? how : done ? 'Already exploited, with public exploit code. New alerts are unlikely.' : 'Get an alert when it is exploited or exploit code is published.'}</span>`;
+}
+async function toggleFollow(id) {
+  const on = settings.follow.includes(id);
+  if (!on && settings.follow.length >= MAX_FOLLOW) { toast(`You can follow up to ${MAX_FOLLOW} CVEs`); return; }
+  settings.follow = on ? settings.follow.filter(x => x !== id) : [...settings.follow, id];
+  let msg = on ? `Stopped following ${id}` : `Following ${id}`;
+  if (!on && !settings.notify.on && 'Notification' in window && Notification.permission !== 'denied') {
+    const p = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    // Alerts were off: turn them on for followed CVEs only, not for every kind of news.
+    if (p === 'granted') settings.notify = { on: true, zeroday: false, kev: false, stack: false, saved: false, push: pushAvailable() };
+  }
+  if (settings.notify.push && pushAvailable()) {
+    try { if (!await pushSubscribe() && !on) msg += ' · push alerts for single CVEs are not available yet'; }
+    catch (e) { if (!on) { if (followOnly()) settings.notify.push = false; msg += ` · push alerts failed: ${e.message}`; } }   // other alerts keep working
+  }
+  saveSettings(); toast(msg);
+  if ($('#follow-row')) $('#follow-row').innerHTML = followRow(id);
+}
+const followOnly = () => !ALERT_TOPICS.some(t => settings.notify[t]);
+function followedPanel() {
+  if (!settings.follow.length) return '<p class="desc">Follow a single CVE from its page to get an alert when it is exploited or exploit code is published.</p>';
+  return `<p class="desc">CVEs you follow:</p><ul class="rel follow-list">${settings.follow.map(id => `<li><button class="linkish" data-cve="${id}">${id}</button> <button class="linkish muted" data-unfollow="${id}" aria-label="Stop following ${id}">Unfollow</button></li>`).join('')}</ul>`;
 }
 // Real, free detection content for a CVE (detect.js): Nuclei scan templates, Sigma log rules, Metasploit modules.
 function detectionList(id) {
@@ -1666,8 +1702,9 @@ function openSettings() {
     <label><input type="checkbox" name="n" value="saved" ${settings.notify.saved ? 'checked' : ''}> Updates to saved stories</label>
   </div>${pushAvailable() ? `
   <label class="toggle" style="margin-top:10px"><input type="checkbox" id="n-push" ${settings.notify.push ? 'checked' : ''}> Also when the app is closed (push alerts)</label>
-  <p class="desc">${isIPhone() && !installed() ? '<strong>On iPhone, install Threat Recap to your home screen first</strong> (Share → Add to Home Screen), then turn this on from the installed app. ' : ''}Zero-days, newly exploited CVEs and stories about your stack are pushed to this device after each update (about every 30 minutes). Your stack's vendor names are stored with the push address so the right alerts reach you; nothing else is.</p>` : ''}
+  <p class="desc">${isIPhone() && !installed() ? '<strong>On iPhone, install Threat Recap to your home screen first</strong> (Share → Add to Home Screen), then turn this on from the installed app. ' : ''}Zero-days, newly exploited CVEs and stories about your stack are pushed to this device after each update (about every 30 minutes). Your stack's vendor names, the CVEs you follow, your country and your time zone are stored with the push address so the right alerts reach you; nothing else is.</p>` : ''}
   <button class="save" id="n-test">Send a test notification</button>`}
+  <h3>Followed CVEs</h3><div id="followed">${followedPanel()}</div>
   ${mutedPanel()}
   <h3>Language</h3>
   <label class="field">Interface language<select id="ui-lang">${Object.entries(UI_LANGS).map(([c, l]) => `<option value="${c}" ${uiLang === c ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -1734,14 +1771,20 @@ function countryOptions(selected) {
 const isIPhone = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
 const pushAvailable = () => !!(D.config.pushApi && D.config.vapidPublic && 'PushManager' in window && 'serviceWorker' in navigator && 'Notification' in window);
 const b64ToBytes = s => { const b = atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); };
+const ALERT_TOPICS = ['morning', 'latest', 'zeroday', 'kev', 'stack', 'exploit', 'breach', 'major', 'country'];
 async function pushSubscribe() {
   if (Notification.permission !== 'granted' && await Notification.requestPermission() !== 'granted') throw new Error('notifications are blocked');
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(D.config.vapidPublic) });
-  const topics = ['morning', 'latest', 'zeroday', 'kev', 'stack', 'exploit', 'breach', 'major', 'country'].filter(t => settings.notify[t]);
+  const topics = ALERT_TOPICS.filter(t => settings.notify[t]);
+  if (settings.follow.length) topics.push('cve');
   const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { return ''; } })();
-  const r = await fetch(`${D.config.pushApi}/subscribe`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ subscription: sub.toJSON(), topics, vendors: settings.stack.vendors, country: settings.country || guessCountry(), tz }) });
+  const r = await fetch(`${D.config.pushApi}/subscribe`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ subscription: sub.toJSON(), topics, vendors: settings.stack.vendors, cves: settings.follow, country: settings.country || guessCountry(), tz }) });
   if (!r.ok) throw new Error(`server said ${r.status}`);
+  // An older alert service does not know about followed CVEs and says nothing about them.
+  const cveOk = !settings.follow.length || (await r.json().catch(() => ({}))).cves != null;
+  if (!cveOk && followOnly()) throw new Error('alerts for single CVEs are not available yet');
+  return cveOk;
 }
 async function pushUnsubscribe() {
   const reg = await navigator.serviceWorker.getRegistration(); const sub = await reg?.pushManager.getSubscription();
@@ -1779,6 +1822,10 @@ function notifyChanges(oldNews, oldCves, oldRw) {
       const c = (D.rw?.recent || []).filter(v => v.c === settings.country && !seen.has(`${v.g}|${v.t}`));
       if (c.length) out.push([`Attack${c.length > 1 ? 's' : ''} in ${regionName(settings.country)}${c.length > 1 ? ` (${c.length})` : ''}`, `${c[0].g} claims ${c[0].t}`, './?tab=ransomware']);
     }
+  }
+  if (!viaPush) for (const id of settings.follow) {
+    const kev = D.cves.kevIndex?.[id] && !oldCves.kevIndex?.[id], poc = D.cves.poc?.[id] && !oldCves.poc?.[id];
+    if (kev || poc) out.unshift([`${id} ${kev ? 'is being exploited (added to CISA KEV)' : 'has public exploit code'}`, D.cves.info?.[id]?.t || 'You follow this CVE.', `./?tab=cves#${id}`]);
   }
   if (settings.notify.saved) { const u = D.news.stories.filter(s => updatesFor(s) && !updatesFor(oldNews.stories.find(o => o.id === s.id) || s)); for (const s of u.slice(0, 1)) out.push(['Saved story updated', s.t, './?tab=saved']); }
   out.slice(0, 4).forEach(([t, b, u]) => notify(t, b, u));
@@ -1827,6 +1874,8 @@ function paletteItems() {
   items.push({ k: 'Action', label: 'Dark mode', run: () => applyTheme('dark') });
   items.push({ k: 'Action', label: 'Download all IOCs as CSV', run: exportIocsCsv });
   items.push({ k: 'Action', label: 'Share image of this week', run: shareImage });
+  for (const [label, href] of [['Am I affected? Check a product version', 'affected/'], ['Compare ransomware groups or products', 'compare/'], ['Attack timelines', 'timelines/'], ...(D.meta.review ? [[`${D.meta.review} in review`, `${D.meta.review}/`], [`${D.meta.review} ransomware report`, `${D.meta.review}/ransomware.html`]] : [])]) items.push({ k: 'Page', label, run: () => { location.href = href; } });
+  for (const t of D.meta.timelines || []) items.push({ k: 'Timeline', label: t.n, run: () => { location.href = `timelines/${t.id}.html`; } });
   items.push({ k: 'Page', label: 'This week’s digest', run: () => { location.href = 'digest.html'; } });
   items.push({ k: 'Page', label: 'Public data API & RSS feeds', run: () => { location.href = 'api.html'; } });
   if (!(D.config.hide || []).includes('wall')) items.push({ k: 'Page', label: 'Wall display (for a screen that stays on)', run: () => { location.href = 'wall.html'; } });
@@ -2404,6 +2453,8 @@ document.addEventListener('click', e => {
   if (d.openSettings !== undefined) { openSettings(); return; }
   if (el.id === 'settings-btn') { openSettings(); return; }
   if (el.id === 'settings-done') { applySettingsFromDrawer(); return; }
+  if (el.dataset.follow) { toggleFollow(el.dataset.follow); return; }
+  if (el.dataset.unfollow) { toggleFollow(el.dataset.unfollow).then(() => { if ($('#followed')) $('#followed').innerHTML = followedPanel(); }); return; }
   if (el.id === 'n-test') { if (Notification.permission !== 'granted') Notification.requestPermission().then(p => { if (p === 'granted') { settings.notify.on = true; saveSettings(); notify('Threat Recap', 'Notifications are working.', './'); } }); else { const was = settings.notify.on; settings.notify.on = true; notify('Threat Recap', 'Notifications are working.', './'); settings.notify.on = was; } return; }
   if (el.id === 'share-img') { shareImage(); return; }
   if (el.id === 'ioc-export') { exportIocsCsv(); return; }
@@ -2642,6 +2693,9 @@ function updateStatus() {
   D.rest.then(() => { if (!document.activeElement?.matches('input') && !$('#drawer-root').innerHTML) render(); updateStatus(); });
   const m = location.hash.match(/^#(CVE-\d{4}-\d+)$/i); if (m) openCve(m[1]);
   if (params.get('story')) openStory(params.get('story'));
+  // "Follow this CVE" on the CVE pages: opens the CVE here, where alerts are set up.
+  const fo = (params.get('follow') || '').toUpperCase();
+  if (/^CVE-\d{4}-\d{4,7}$/.test(fo)) { history.replaceState(null, '', location.pathname); await D.rest; openCve(fo); $('#follow-row')?.classList.add('hint'); $('#follow-row button')?.focus(); }
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').then(() => { syncSwState(); if (settings.notify.on) registerPeriodicSync(); }).catch(() => {});
   if (D.config.goatcounter) { const g = document.createElement('script'); g.async = true; g.src = 'https://gc.zgo.at/count.js'; g.dataset.goatcounter = `https://${D.config.goatcounter}.goatcounter.com/count`; document.head.append(g); }
 })();
