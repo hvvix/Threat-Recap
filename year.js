@@ -129,7 +129,7 @@ ${months.map(m => `<tr><th scope="row">${m.name}</th><td>${[...m.began.map(t => 
 ${breaches.length ? `<h2 id="breaches">Largest breaches</h2>${figure({ id: 'breaches', kind: 'bars', title: `Largest breaches of ${year} by accounts exposed`, note: 'Breaches dated this year whose data was loaded into Have I Been Pwned. Breaches it never received are missing.', rows: breaches.map(b => [b.n.replace(/ \(\d{4}\)$/, ''), b.c]), html: barsHtml(breaches.map(b => [b.n.replace(/ \(\d{4}\)$/, ''), b.c])), src: `Have I Been Pwned, ${asOf}` })}` : ''}
 ${hasRw ? `<h2 id="ransomware">Ransomware</h2><p>Groups claimed <strong>${N(claims.length)}</strong> victims. The busiest were ${groups.slice(0, 3).map(([k, n]) => `${esc(gName(k))} (${N(n)})`).join(', ')}. These are the groups’ own claims.</p>
 ${figure({ id: 'rw-groups', kind: 'bars', title: `Most active ransomware groups, ${year}`, note: '', rows: groups.slice(0, 8).map(([k, n]) => [gName(k), n]), html: barsHtml(groups.slice(0, 8), k => gName(k), k => gLink(k)), src: `Leak-site claims via ransomware.live, ${asOf}` })}
-<p><a href="ransomware.html">Read the full ${year} ransomware report</a></p>` : ''}
+<p><a href="ransomware.html" data-new="report">Read the full ${year} ransomware report</a></p>` : ''}
 ${actors.length ? `<h2 id="actors">Most reported hacker groups</h2><div class="panel">${barsHtml(actors, a => a, a => `${up}actors/${slug(a)}.html`)}<p class="desc" style="margin-top:12px">Reports that name the group. More coverage does not mean more attacks.</p></div>` : ''}
 <p class="desc">Names and groups are found by keyword, so some counts are off by a little. ${done ? '' : `This page updates through December 31, ${year}.`}</p>` }));
   addUrl(url, end);

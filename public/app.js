@@ -29,7 +29,7 @@ const ATTACK_TACTIC = { T1566: 'Initial access', T1190: 'Initial access', T1195:
   T1021: 'Lateral movement', T1210: 'Lateral movement', T1219: 'Command and control', T1071: 'Command and control', T1090: 'Command and control',
   T1567: 'Exfiltration', T1486: 'Impact', T1485: 'Impact', T1498: 'Impact', T1657: 'Impact' };
 // Section names, icons and the menu are shared with the profile pages (nav.js).
-const { LABELS, NAV_GROUPS, icon, exploreItems } = window.TRNav;
+const { LABELS, NAV_GROUPS, icon, exploreItems, newTag, useNew } = window.TRNav;
 const TABS = [
   { id: 'latest', label: LABELS.latest, list: s => !s.b && !s.so },
   { id: 'mystack', label: LABELS.mystack, list: s => !s.so && isMine(s) },
@@ -545,10 +545,10 @@ function renderTabs() {
     return `<span class="count${['zeroday', 'breach'].includes(id) ? ' hot' : ''}" title="${n} in the last 24 hours">${n}</span>`;
   };
   $('#tabs').innerHTML = NAV_GROUPS.map(([g, ids]) => `<h4>${g}</h4>${ids.map(id => `<button class="nav-item" role="tab" data-tab="${id}" aria-selected="${state.tab === id}">${icon(id)}<span>${TAB[id].label}</span>${badge(id)}</button>`).join('')}`).join('') +
-    `<h4>Explore</h4>${exploreItems(D.meta?.review).map(x => `<a class="nav-item" href="${x.href}">${icon(x.icon)}<span>${x.label}</span></a>`).join('')}
+    `<h4>Explore</h4>${exploreItems(D.meta?.review).map(x => `<a class="nav-item" href="${x.href}">${icon(x.icon)}<span>${x.label}</span>${newTag(x.href)}</a>`).join('')}
      <div class="side-foot">Counts show the last 24 hours. Press <kbd>Ctrl</kbd> <kbd>K</kbd> to jump anywhere.</div>`;
   $('#tabs-m').innerHTML = TABS.map(t => `<button class="tab" role="tab" data-tab="${t.id}" aria-selected="${state.tab === t.id}">${icon(t.id)}${t.label}${badge(t.id)}</button>`).join('') +
-    exploreItems(D.meta?.review).map(x => `<a class="tab" href="${x.href}">${x.label}</a>`).join('');
+    exploreItems(D.meta?.review).map(x => `<a class="tab" href="${x.href}">${x.label}${newTag(x.href)}</a>`).join('');
   // The live site has this strip in its HTML already; a local build gets it here.
   if (D.meta?.notice && !renderTabs.noticed) {
     renderTabs.noticed = true; let seen = null; try { seen = localStorage.getItem('cih.notice'); } catch {}
@@ -1095,9 +1095,10 @@ const MAX_FOLLOW = 100;
 function followRow(id) {
   const on = settings.follow.includes(id), done = D.cves.kevIndex?.[id] && D.cves.poc?.[id];
   const how = settings.notify.on ? (settings.notify.push ? 'You get a push alert on this device.' : 'You get an alert while this site is open.') : 'Alerts are off in this browser. Turn them on in Settings.';
-  return `<button class="save" data-follow="${id}" aria-pressed="${on}">${on ? 'Following' : 'Follow this CVE'}</button><span class="muted">${on ? how : done ? 'Already exploited, with public exploit code. New alerts are unlikely.' : 'Get an alert when it is exploited or exploit code is published.'}</span>`;
+  return `<button class="save" data-follow="${id}" aria-pressed="${on}">${on ? 'Following' : 'Follow this CVE'}</button>${on ? '' : newTag('follow')}<span class="muted">${on ? how : done ? 'Already exploited, with public exploit code. New alerts are unlikely.' : 'Get an alert when it is exploited or exploit code is published.'}</span>`;
 }
 async function toggleFollow(id) {
+  useNew('follow');
   const on = settings.follow.includes(id);
   if (!on && settings.follow.length >= MAX_FOLLOW) { toast(`You can follow up to ${MAX_FOLLOW} CVEs`); return; }
   settings.follow = on ? settings.follow.filter(x => x !== id) : [...settings.follow, id];

@@ -86,7 +86,15 @@ const exploreItems = review => [
   { href: 'digest.html', label: 'Weekly digest', icon: 'mail' },
   { href: 'api.html', label: 'API &amp; RSS', icon: 'code' },
 ];
-window.TRNav = { LABELS, NAV_GROUPS, icon, exploreItems };
+
+// "New" tags for features added on NEW.on: shown for 31 days, and gone for a reader once they open or use the
+// feature. For the next batch, change the date and the list. Ids are menu addresses, or data-new="…" on a link.
+const NEW = { on: '2026-12-22', ids: ['affected/', 'timelines/', 'compare/', '2026/', 'report', 'follow'] };
+const used = () => { try { const [on, ids] = JSON.parse(localStorage.getItem('cih.newUsed')) || []; return on === NEW.on ? ids : []; } catch { return []; } };
+const isNew = id => NEW.ids.includes(id) && Date.now() < Date.parse(NEW.on) + 31 * 864e5 && !used().includes(id);
+const newTag = id => (isNew(id) ? ' <span class="new-tag">New</span>' : '');
+const useNew = id => { if (isNew(id)) try { localStorage.setItem('cih.newUsed', JSON.stringify([NEW.on, [...used(), id]])); } catch {} };
+window.TRNav = { LABELS, NAV_GROUPS, icon, exploreItems, newTag, useNew };
 
 // The "summary of the year" strip: closing it or opening the summary hides it until the next one.
 document.addEventListener('click', e => {
@@ -99,13 +107,16 @@ const { up, hide = '', review = '', path = '' } = document.body.dataset;
 if (up === undefined) return;      // the home page draws its own menu, with counts
 const off = new Set(hide.split(' ')), here = x => path.startsWith(x.href) || (x.href === 'digest.html' && path === 'monthly.html');
 const home = id => `${up}${id === 'latest' ? '' : `?tab=${id}`}`, now = on => (on ? ' aria-current="page"' : '');
+for (const id of NEW.ids) if (id.endsWith('/') && path.startsWith(id)) useNew(id);
+if (/^\d{4}\/ransomware/.test(path)) useNew('report');
+document.addEventListener('DOMContentLoaded', () => { for (const a of document.querySelectorAll('[data-new]')) a.insertAdjacentHTML('beforeend', newTag(a.dataset.new)); });
 const dev = id => id === 'developing' && path.startsWith('stories/');
 const more = exploreItems(review);
 document.getElementById('tabs').innerHTML = NAV_GROUPS.map(([g, ids]) => `<h4>${g}</h4>${ids.filter(id => !off.has(id)).map(id => `<a class="nav-item" href="${home(id)}"${now(dev(id))}>${icon(id)}<span>${LABELS[id]}</span></a>`).join('')}`).join('')
-  + `<h4>Explore</h4>${more.map(x => `<a class="nav-item" href="${up}${x.href}"${now(here(x))}>${icon(x.icon)}<span>${x.label}</span></a>`).join('')}`;
+  + `<h4>Explore</h4>${more.map(x => `<a class="nav-item" href="${up}${x.href}"${now(here(x))}>${icon(x.icon)}<span>${x.label}</span>${newTag(x.href)}</a>`).join('')}`;
 const side = document.getElementById('tabs'), on = side.querySelector('[aria-current]');
 if (on && on.offsetTop > side.clientHeight - 60) side.scrollTop = on.offsetTop - side.clientHeight / 2;   // the menu is taller than the screen
 const tabs = document.getElementById('tabs-m');
-tabs.innerHTML = Object.keys(LABELS).filter(id => !off.has(id)).map(id => `<a class="tab" href="${home(id)}"${now(dev(id))}>${LABELS[id]}</a>`).join('') + more.map(x => `<a class="tab" href="${up}${x.href}"${now(here(x))}>${x.label}</a>`).join('');
+tabs.innerHTML = Object.keys(LABELS).filter(id => !off.has(id)).map(id => `<a class="tab" href="${home(id)}"${now(dev(id))}>${LABELS[id]}</a>`).join('') + more.map(x => `<a class="tab" href="${up}${x.href}"${now(here(x))}>${x.label}${newTag(x.href)}</a>`).join('');
 const cur = tabs.querySelector('[aria-current]'); if (cur) tabs.scrollLeft = cur.offsetLeft - 40;
 })();
